@@ -81,7 +81,8 @@ def sign(zip_path):
 
 
 def token():
-    r = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\n\n",
+    r = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\npath=j-maestre/BT4_Online_decomp.git\n\n",
+                       cwd=ROOT,
                        capture_output=True, text=True)
     for line in r.stdout.splitlines():
         if line.startswith("password="):
