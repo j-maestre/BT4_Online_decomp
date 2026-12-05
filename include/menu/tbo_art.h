@@ -30,24 +30,56 @@
     X(TBO_TAG_HUD_FACES, "tag_hud_faces") \
     X(TBO_KIT_BAR_COMPACT, "kit_bar_compact") \
     X(TBO_KIT_SEL_COMPACT, "kit_sel_compact") \
-    X(TBO_RADAR, "radar") \
-    X(TBO_DISCORD, "discord")
+    X(TBO_RADAR, "radar")                   /* the Dragon Radar of the search: its frames, 11 a row (src/menu/port_tbo.c Tb_Radar) */ \
+    X(TBO_TAG_ART, "tag_team_art") \
+    X(TBO_TAG_ICON, "tag_team_icon") \
+    X(TBO_TAG_LOGO, "tag_team_logo") \
+    X(TBO_TAG_BUTTONS_EN, "tag_team_buttons_en") \
+    X(TBO_TAG_BUTTONS_ES, "tag_team_buttons_es") \
+    X(TBO_TAG_BUTTONS_PT, "tag_team_buttons_pt") \
+    X(TBO_TAG_LOGO_OFF, "tag_team_logo") \
+    X(TBO_DISCORD, "discord") \
+    X(TBO_BTN_XBOX_A, "btn_xbox_a") \
+    X(TBO_BTN_XBOX_B, "btn_xbox_b") \
+    X(TBO_BTN_XBOX_X, "btn_xbox_x") \
+    X(TBO_BTN_XBOX_Y, "btn_xbox_y") \
+    X(TBO_BTN_XBOX_MENU, "btn_xbox_menu") \
+    X(TBO_BTN_XBOX_LB, "btn_xbox_lb") \
+    X(TBO_BTN_XBOX_LT, "btn_xbox_lt") \
+    X(TBO_BTN_XBOX_LS, "btn_xbox_ls") \
+    X(TBO_BTN_XBOX_RB, "btn_xbox_rb") \
+    X(TBO_BTN_XBOX_RT, "btn_xbox_rt") \
+    X(TBO_BTN_XBOX_RS, "btn_xbox_rs") \
+    X(TBO_DIOS_CLIPS, "dios_tube_clips") \
+    X(TBO_DIOS_CRT, "dios_tube_crt") \
+    X(TBO_DIOS_STUDIO, "dios_tube_studio") \
+    X(TBO_DIOS_BADGES, "dios_tube_badges")
 
-#define TBO_MAIN_ONLINE_OFF (TBO_ART_COUNT + 16)
-#define TBO_MAIN_ONLINE_ON (TBO_ART_COUNT + 17)
-#define TBO_MAIN_ADVTRAIN_OFF (TBO_ART_COUNT + 18) /* "Entrenamiento avanzado" in the disc's lettering */
-#define TBO_MAIN_ADVTRAIN_ON (TBO_ART_COUNT + 19)
-#define TBO_MAIN_COOP_OFF (TBO_ART_COUNT + 20) /* "Historia cooperativa" */
-#define TBO_MAIN_COOP_ON (TBO_ART_COUNT + 21)
+/* The game and renderer exchange these IDs in GS packets. Appending PNGs
+   must not renumber the IDs used by existing menu objects. */
+#define TBO_MAIN_ONLINE_OFF 60
+#define TBO_MAIN_ONLINE_ON 61
+#define TBO_MAIN_TAG_OFF 62
+#define TBO_MAIN_TAG_ON 63
+#define TBO_TAG_MOVIE 64
+#define TBO_MAIN_TAG_EMBLEM 65
+#define TBO_DIOS_GIF 66
+#define TBO_MAIN_ADVTRAIN_OFF 76 /* "Entrenamiento avanzado" in the disc's lettering (fork: after Dios Tube's 66..75) */
+#define TBO_MAIN_ADVTRAIN_ON 77
+#define TBO_MAIN_COOP_OFF 78 /* "Historia cooperativa" */
+#define TBO_MAIN_COOP_ON 79
 
 #define TBO_ART_ENUM(id, name) id,
 enum { TBO_ART_LIST(TBO_ART_ENUM) TBO_ART_COUNT };
 #undef TBO_ART_ENUM
+typedef char TboArtIdsMustNotOverlapMainMenu[(TBO_ART_COUNT <= TBO_MAIN_ONLINE_OFF) ? 1 : -1];
 
 /* The texture format that marks a draw as one of these pictures (a reserved PSM value the GS has no format for and
    the game never uses); the picture's number is in the palette address (CBP), the size given is 1024 x 1024 so
    that UVs 0..1024 cover the whole picture whatever its own size. */
 #define TBO_PSM 0x05
+#define TBO_TEX0(picture) (1ULL | (1ULL << 14) | ((unsigned long long)TBO_PSM << 20) | (10ULL << 26) | \
+                          (10ULL << 30) | (1ULL << 34) | ((unsigned long long)(picture) << 37))
 
 /* The lines of letters (port/src/gs/tbo_text.c) are drawn the same way: numbers TBO_TEXT_BASE and on, one per line
    the screens write, the picture made from a TrueType font of the font list. */
@@ -58,5 +90,6 @@ enum { TBO_ART_LIST(TBO_ART_ENUM) TBO_ART_COUNT };
 #define TBO_LANG_BG 0x200
 #define TBO_LANG_ARROW_LEFT 0x201
 #define TBO_LANG_ARROW_RIGHT 0x202
+#define TBO_RANKED_BALL_BASE 0x220 /* empty, then one through seven stars */
 
 #endif

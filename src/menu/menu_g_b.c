@@ -2,6 +2,7 @@
 #include "port_variant.h"
 #include "menu/menu_g.h"
 #ifdef PORT
+#include "plat_songs.h"
 extern int Port_NetSession(void); /* port/src/gs/net.c */
 extern int Port_NetLobbyOwnerSide(void); /* port/src/gs/net.c: in a lobby's match, the owner's side; -1 otherwise */
 #endif
@@ -34,9 +35,24 @@ s32 Duel_Main(void) {
         case 38:
             if (!bgm) {
                 bgm = 1;
+#ifdef PORT
+                s32 track = PortSongs_SelectorTrack(NULL, 0);
+                Bgm_Play(PORT_BGM_FILE(track));
+#else
                 Bgm_Play(DUEL_BGM);
+#endif
             }
-            if (DuelMenu_Run(1)) {
+            {
+                s32 selection=DuelMenu_Run(1);
+#ifdef PORT
+                if(selection>=2){
+                    extern s32 PortTagOffline_Run(s32,s32,s32);
+                    Adx_StopAll();bgm=0;
+                    if(PortTagOffline_Run(selection-1,38,0))done=1;
+                    break;
+                }
+#endif
+                if (selection) {
                 Adx_StopAll();
                 gProgress->mode = DUEL_PROG->battleType ? 40 : 39;
             } else {
@@ -45,6 +61,7 @@ s32 Duel_Main(void) {
                 gProgress->mode = 4;
                 result = 0;
                 done = 1;
+                }
             }
             break;
         case 39:

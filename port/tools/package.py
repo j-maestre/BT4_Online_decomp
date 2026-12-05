@@ -117,7 +117,8 @@ again after adding or changing one. Your choices are kept in bt3_mods.txt. A mod
 
 The ones that come with the game: modern_hud (a HUD in the style of later games), modern_camera (inertia, tilt, hit
 reactions, distance, height and zoom), modern_look (anime shading, rim light, colours, ambient shadows), skill_list
-(your moves and their buttons while you hold charge), and two small examples to start from (example_hud,
+(your moves and their buttons while you hold charge), split_screen (two local cameras in online or offline
+battles, with a target or teammate view), and two small examples to start from (example_hud,
 example_camera).
 
 How to write one: docs/port/mods.md in the source repository.
@@ -197,6 +198,8 @@ def take_tbo_art(out, lic):
     (out / "tbo/ui").mkdir(parents=True, exist_ok=True)
     for p in sorted(src.glob("*.png")):
         shutil.copy2(p, out / "tbo/ui" / p.name)
+    for name in ("tag_ui_intro.pss", "tag_ui_loop.pss"):
+        shutil.copy2(src / name, out / "tbo/ui" / name)
     shutil.copy2(src / "CREDITS.md", lic / "tbo-ui-credits.txt")
 
 def bundle_sdl_dependencies(dll, out, lic, prefix):
@@ -246,6 +249,39 @@ def take_windows_runtime(out):
     shutil.copy2(manifest, out / "tbo/setup/runtime-manifest.json")
 
 
+def take_jiren_voice(out):
+    target = out / "tbo" / "audio" / "jiren"
+    target.mkdir(parents=True, exist_ok=True)
+    for language in ("english", "japanese", "spanish"):
+        name = language + ".adx"
+        shutil.copy2(ROOT / "port" / "assets" / "jiren-voice" / name, target / name)
+
+
+def take_goku_costumes(out):
+    source = ROOT / "port" / "assets" / "goku-costumes"
+    target = out / "tbo" / "goku-costumes"
+    target.mkdir(parents=True, exist_ok=True)
+    header = (ROOT / "port/include/bt4_goku_costumes.h").read_text(encoding="utf-8")
+    count = int(next(line.split()[-1] for line in header.splitlines()
+                     if line.startswith("#define BT4_GOKU_COSTUME_FILE_COUNT ")))
+    capacity = int(next(line.split()[-1] for line in header.splitlines()
+                        if line.startswith("#define BT4_WARDROBE_MODEL_CAPACITY ")), 0)
+    for index in range(count):
+        filename = f"{index:02d}.bin"
+        model = source / filename
+        padded_size = (model.stat().st_size + 2047) // 2048 * 2048
+        if padded_size > capacity:
+            raise ValueError(f"{model} requires {padded_size} bytes, model buffer holds {capacity}")
+        shutil.copy2(model, target / filename)
+
+
+def take_emote_audio(out):
+    target = out / "tbo" / "emote-audio"
+    target.mkdir(parents=True, exist_ok=True)
+    for clip in (ROOT / "port" / "assets" / "emote-audio").glob("[0-9][0-9].mp3"):
+        shutil.copy2(clip, target / clip.name)
+
+
 def main_win():
     """BT3_CC=win64: bt3.exe (cross-built or built in MSYS2), BT4decomp-setup.exe (port/setup/build.sh win), SDL3.dll."""
     import toolchain
@@ -265,6 +301,7 @@ def main_win():
     take_lang(out)
     take_translations(out)
     shutil.copy2(ROOT / "port/release/BT4_VERSION.txt", out / "BT4_VERSION.txt")
+    shutil.copy2(ROOT / "recomplauncher.json", out / "recomplauncher.json")
     shutil.copy2(setup, out / "BT4decomp-setup.exe")
     shutil.copy2(dll, out / "SDL3.dll")
     (out / "README.txt").write_text(WIN_README.replace("\n", "\r\n"))
@@ -284,6 +321,9 @@ def main_win():
 
     take_fonts(out, lic)
     take_tbo_art(out, lic)
+    take_jiren_voice(out)
+    take_goku_costumes(out)
+    take_emote_audio(out)
     (out / "textures").mkdir()
     (out / "textures/README.txt").write_text(TEXTURES_NOTE.replace("\n", "\r\n"))
     for kind, note in (("stages", STAGES_NOTE), ("songs", SONGS_NOTE), ("mods", MODS_NOTE)):
@@ -339,6 +379,7 @@ def main():
 
     take_fonts(OUT, lic)
     take_tbo_art(OUT, lic)
+    take_emote_audio(OUT)
     (OUT / "textures").mkdir()
     (OUT / "textures/README.txt").write_text(TEXTURES_NOTE)
     for kind, note in (("stages", STAGES_NOTE), ("songs", SONGS_NOTE), ("mods", MODS_NOTE)):

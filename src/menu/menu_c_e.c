@@ -6,7 +6,9 @@
 #ifdef PORT
 #include "battle/col_c.h" /* FontStyle / FONT_ALIGN_* / FONT_SHADOW_*, for the names of added stages */
 #include "plat_stages.h"  /* the manifest of added stages: their ids, names and file aliases */
+extern s32 ChrGrid_Random(const void *, s32, s32, s32 (*)(s32, s32), s32 *);
 #include "plat_songs.h"   /* the manifest of added songs (the music select) */
+#include "bt4_goku_costumes.h"
 #include <stdio.h>
 #include <stdlib.h>
 /* include/battle/view_a.h holds these, but pulling it in clashes with menu_d.h (MsgWin_Init); the values are
@@ -47,7 +49,7 @@ extern void Port_MenuMovie(int index);
 
 CharSel *gCharSel = NULL;
 
-extern void Bt4Costume_AttachCaption(MFlash *flash, MFlashRef *ref, s32 number, s32 total, const u16 *name, void *storage);
+extern void Bt4Costume_AttachCaption(MFlash *flash, MFlashRef *ref, s32 chara, s32 number, s32 total, const u16 *name, void *storage);
 extern void TextBox_Init(MTextBox *box, void *text, u32 preset);
 extern void TextBox_SetUnk80(MTextBox *box, s32 value);
 extern void TextBox_AttachLine(MFlash *flash, MFlashRef *ref, s32 x, s32 y, s32 line, MTextBox *box);
@@ -549,6 +551,10 @@ void CharSel_Init(s32 section) {
 
     gCharSel->nameText = MPACK_AT(gCharSel->res, 43);
     gCharSel->formText = MPACK_AT(gCharSel->res, 44);
+#ifdef BT4_TAG_TEAM_EXPANDED
+    { extern void Port_CacheFighterNames(void *,void *);
+      Port_CacheFighterNames(gCharSel->nameText,gCharSel->formText); }
+#endif
     gCharSel->chipPack = (u32 *)MPACK_AT(gCharSel->res, 45);
     for (i = 0; i < 250; i++) {
         CS_RES(gCharSel->chipPack, i + 1);
@@ -730,6 +736,9 @@ void CharSel_Init(s32 section) {
     }
     gCharSel->faceState = CHARSEL_LOAD_IDLE;
     for (i = 0; i < CHARSEL_SIDES; i++) {
+#ifdef PORT
+        gCharSel->side[i]->randomRevealFrames = 0;
+#endif
         if (!ChrGrid_IsSelectable(gCharSel->cells[i], gCharSel->side[i]->col + gCharSel->side[i]->row * 7)) {
             memset(gCharSel->side[i], 0, 0x30);
             gCharSel->side[i]->col = i;
@@ -773,11 +782,22 @@ void CharSel_Init(s32 section) {
     gCharSel->bgAlpha[1] = 0;
     gCharSel->stageBuf = 1;
 
+#ifdef PORT
+    s32 track = PortSongs_SelectorTrack(gCharSel->bgmIds, gCharSel->bgmCount - 1);
+    for (i = 0; i < gCharSel->bgmCount; ++i) {
+        if (gCharSel->bgmIds[i] == track) {
+            gCharSel->stage->bgm = gCharSel->stage->bgmPlaying = i;
+            break;
+        }
+    }
+    Bgm_Play(PORT_BGM_FILE(track));
+#else
     if (gCharSel->bgmIds[gCharSel->stage->bgmPlaying] == CHARSEL_BGM_RANDOM) {
         Bgm_Play(CHARSEL_BGM_FILE(Bt4_BgmRandom(gCharSel->bgmCount,gCharSel->bgmIds)));
     } else {
         Bgm_Play(CHARSEL_BGM_FILE(gCharSel->bgmIds[gCharSel->stage->bgmPlaying]));
     }
+#endif
     for (i = 0; i < CHARSEL_SIDES; i++) {
         TextBox_Init(&gCharSel->nameBox[i], gCharSel->nameText, i + 1);
         TextBox_SetUnk80(&gCharSel->nameBox[i], 1);
@@ -1159,13 +1179,14 @@ void CharSel_Draw(void) {
             Flash_ClipSetFlags(f, &ref, 2, 0);
         }
         if (gCharSel->side[i]->chara >= 0) {
+            const s32 labelChara = Bt4_GokuOutfitLabelChara(gCharSel->side[i]->chara);
             *(void **)((u8 *)&gCharSel->costumeBox[i] + 4) =
-                (u8 *)gCharSel->costumeText + ((u32 *)gCharSel->costumeText)[1 + gCharSel->side[i]->chara];
+                (u8 *)gCharSel->costumeText + ((u32 *)gCharSel->costumeText)[1 + labelChara];
             Flash_FindLabel(f, NULL, "mc_color_name_text", &ref);
             if(gCharSel->side[i]->colorPlate>=0 && gCharSel->side[i]->colorPlate<gCharSel->colorCount[i]) {
                 u32 *row = *(u32 **)((u8 *)&gCharSel->costumeBox[i] + 4);
                 const u16 *label = (const u16 *)((u8 *)row + (row[1 + gCharSel->side[i]->colorPlate] & ~3u));
-                Bt4Costume_AttachCaption(f, &ref, gCharSel->side[i]->colorPlate + 1, gCharSel->colorCount[i], label, &gCharSel->costumeBox[i]);
+                Bt4Costume_AttachCaption(f, &ref, gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate + 1, gCharSel->colorCount[i], label, &gCharSel->costumeBox[i]);
             } else {
                 /* Native TextBox_AttachLine also clears its callback for line -1. */
                 TextBox_AttachLine(f, &ref, 0, 0, -1, &gCharSel->costumeBox[i]);
@@ -1308,11 +1329,14 @@ void CharSel_Update(void) {
    starts both arms with `move a1,a2`, while this compiles with `move a1,a2` in the delay slot and the `lui` at
    the start of each arm. Everything else, including every branch, is the original's code. */
 #ifdef PORT
+extern int Port_NetSession(void);
+
+enum { CHARSEL_RANDOM_REVEAL_FRAMES = 36 };
+
 /* A lobby's match (port/src/gs/net_lobby.c): going back from the character select is its owner's way back to the
    lobby (the session ends for everyone, as "Back to the Lobby" in a fight); the other player's triangle does
    nothing there. The owner's side travels with the rules, so every copy decides the same. */
 static s32 CharSel_PortLobbyHold(s32 pad) {
-    extern int Port_NetSession(void);
     extern int Port_NetLobbyOwnerSide(void);
     s32 owner;
 
@@ -1338,6 +1362,8 @@ void CharSel_Input(s32 *running) {
         (gCharSel->flash[0].flags & MFLASH_PAD) && (gCharSel->flags & CHARSEL_STARTED)) {
         static int frame, positioned;
         s32 wanted = atoi(getenv("BT4_FIGHTER_SELECTION_TEST"));
+        const char *costumeTest = getenv("BT4_FIGHTER_SELECTION_COSTUME");
+        s32 wantedCostume = costumeTest ? atoi(costumeTest) : -1;
         if (!positioned) {
             for (j = 0; j < gCharSel->masterCount[0]; ++j) {
                 MChrCell *cell = &gCharSel->cells[0][j];
@@ -1363,13 +1389,19 @@ void CharSel_Input(s32 *running) {
         }
         if (gCharSel->turn == 1 || gCharSel->side[0]->state == CHARSEL_ST_DONE) {
             fprintf(stderr, "fighter selection: confirmed=%d costume=%d\n", gCharSel->side[0]->picked, gCharSel->side[0]->colorPlate);
-            exit(gCharSel->side[0]->picked != wanted);
+            exit(gCharSel->side[0]->picked != wanted ||
+                 (costumeTest && gCharSel->side[0]->colorPlate != wantedCostume));
         }
         if (++frame % 30 == 0) {
             const char *stale = getenv("BT4_FIGHTER_SELECTION_STALE");
             CharSelSide *side = gCharSel->side[0];
             if (stale && side->state == CHARSEL_ST_COLOR) side->chip[side->col] = atoi(stale);
-            gPad[0].gamePressed = PADG_CROSS;
+            if (costumeTest && side->state == CHARSEL_ST_COLOR && side->colorPlate != wantedCostume) {
+                if (wantedCostume < 0 || wantedCostume >= gCharSel->colorCount[0]) exit(3);
+                gPad[0].gameRepeat = PADG_RIGHT;
+            } else {
+                gPad[0].gamePressed = PADG_CROSS;
+            }
         }
     }
     /* Opt-in render regression: traverse the real training selector, then capture its map reel. */
@@ -1380,7 +1412,15 @@ void CharSel_Input(s32 *running) {
         extern void Port_TagUiCapture(int index);
         gPad[0].gamePressed = gPad[0].gameRepeat = gPad[0].gameHeld = 0;
         if ((gCharSel->flags & CHARSEL_STAGE_PHASE) && !fixtureSelected) {
-            int wanted = getenv("BT4_MAP_SELECTOR_TEST") ? atoi(getenv("BT4_MAP_SELECTOR_TEST")) : 0;
+            const char *map = getenv("BT4_MAP_SELECTOR_TEST");
+            const char *song = getenv("BT4_MAP_SELECTOR_SONG");
+            int wanted = map ? atoi(map) : 0;
+            if (map && !strcmp(map, "default")) {
+                if (gCharSel->stage->stage != CHARSEL_STAGE_RANDOM) exit(4);
+                fprintf(stderr, "map selector fixture: Random highlighted, preset song=%d\n",
+                        gCharSel->bgmIds[gCharSel->stage->bgmPlaying]);
+                wanted = gCharSel->stage->stage;
+            }
             for (j = 0; j < gCharSel->stageCount; ++j) {
                 if (gCharSel->stageIds[j] == wanted) {
                     CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_off_start");
@@ -1397,10 +1437,21 @@ void CharSel_Input(s32 *running) {
                     break;
                 }
             }
+            if (song && fixtureSelected) {
+                for (j = 0; j < gCharSel->bgmCount; ++j) {
+                    if (gCharSel->bgmIds[j] != atoi(song)) continue;
+                    gCharSel->stage->bgm = gCharSel->stage->bgmPlaying = j;
+                    fprintf(stderr, "map selector fixture: confirmed song=%d\n", atoi(song));
+                    break;
+                }
+                if (j == gCharSel->bgmCount) exit(5);
+            }
         }
         if (costumeOnly && gCharSel->side[0]->state == CHARSEL_ST_COLOR) {
             if (++costumeTick == 60) Port_TagUiCapture(21);
         } else if (gCharSel->flags & CHARSEL_STAGE_PHASE) {
+            if (fixtureSelected && getenv("BT4_MAP_SELECTOR_SONG") && fixtureTick >= 150 &&
+                !(gCharSel->flags & CHARSEL_LEAVING)) gPad[0].gamePressed = PADG_CROSS;
             if(fixtureSelected&&getenv("BT4_MAP_BROWSE_TEST")&&fixtureTick>=170&&(fixtureTick-170)%40==0){
                 int step=(fixtureTick-170)/40;
                 gPad[0].gameRepeat=step<10?2:step<20?1:step<40?4:8;
@@ -1531,6 +1582,16 @@ void CharSel_Input(s32 *running) {
                         } else {
                             CharSel_ClipGoto(j + 1, j, CHARSEL_CLIP_CHIP, "fl_on_start");
                             gCharSel->side[j]->state = CHARSEL_ST_GRID;
+#ifdef PORT
+                            /* Returning from the map unconfirms the pick and shows the random tile again. */
+                            CharSelSide *side = gCharSel->side[j];
+                            if (Port_NetSession() &&
+                                gCharSel->cells[j][side->col + side->row * MCHR_COLS].id == MCHR_RANDOM &&
+                                side->chara != MCHR_RANDOM) {
+                                side->chara = MCHR_RANDOM;
+                                CharSel_RequestFace(j);
+                            }
+#endif
                         }
                     }
                 }
@@ -1888,6 +1949,13 @@ void CharSel_Input(s32 *running) {
                     CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CUSTOM_CHIP, "fl_off_start");
                 } else {
                     if (CS_CELL.id == MCHR_RANDOM) {
+#ifdef PORT
+                        chara = ChrGrid_Random(gCharSel->cells[CS_N], gCharSel->masterCount[CS_N], CS_N, NULL, &n);
+                        if (chara < 0) {
+                            Snd_PlaySe(1, 7);
+                            continue;
+                        }
+#else
                         /* the random cell: draw a cell that is a character, then one of its forms */
                         for (;;) {
                             n = Rand_Range(gCharSel->masterCount[CS_N]);
@@ -1900,7 +1968,15 @@ void CharSel_Input(s32 *running) {
                         if (gCharSel->cells[CS_N][n].formCount != 0) {
                             chara = gCharSel->cells[CS_N][n].form[Rand_Range(gCharSel->cells[CS_N][n].formCount)];
                         }
+#endif
                         CS_SIDE->picked = chara;
+#ifdef PORT
+                        if (Port_NetSession()) {
+                            CS_SIDE->chara = chara;
+                            CS_SIDE->randomRevealFrames = CHARSEL_RANDOM_REVEAL_FRAMES;
+                            CharSel_RequestFace(CS_N);
+                        }
+#endif
                     } else {
                         /* The reel can still contain the previous row or form. */
                         CS_SIDE->picked = CS_CELL.id;
@@ -2010,10 +2086,32 @@ void CharSel_Input(s32 *running) {
             if (gCharSel->flags & CHARSEL_STAGE_PHASE) {
                 continue;
             }
+#ifdef PORT
+            if (CS_SIDE->randomRevealFrames > 0) {
+                --CS_SIDE->randomRevealFrames;
+            }
+#endif
             if (gCharSel->side[CS_N ^ 1]->state == CHARSEL_ST_DONE) {
+#ifdef PORT
+                /* Use input frames so both peers enter stage selection together. */
+                if (CS_SIDE->randomRevealFrames || gCharSel->side[CS_N ^ 1]->randomRevealFrames) {
+                    continue;
+                }
+#endif
                 /* both sides are done: on to the stage */
                 Flash_GotoLabel(&gCharSel->flash[0], "fl_map", 1);
                 IconWin_Open();
+#ifdef PORT
+                for (j = 0; j < gCharSel->stageCount; ++j) {
+                    if (gCharSel->stageIds[j] != CHARSEL_STAGE_RANDOM) continue;
+                    gCharSel->stage->col = j % STGGRID_COLS;
+                    gCharSel->stage->row = j / STGGRID_COLS;
+                    gCharSel->stage->stage = CHARSEL_STAGE_RANDOM;
+                    CharSel_SetStageChips();
+                    CharSel_RequestStage();
+                    break;
+                }
+#endif
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_on_start");
                 gCharSel->flags |= CHARSEL_STAGE_PHASE;
                 gCharSel->stage->state = CHARSEL_ST_STAGE;
@@ -2024,6 +2122,9 @@ void CharSel_Input(s32 *running) {
                 CharSel_SetRowChips(CS_N);
                 CS_SIDE->chara = CS_SIDE->chip[CS_SIDE->col];
                 CharSel_RequestFace(CS_N);
+#ifdef PORT
+                CS_SIDE->randomRevealFrames = 0;
+#endif
                 CS_SIDE->state = CHARSEL_ST_GRID;
                 Snd_PlaySe(1, 2);
             }

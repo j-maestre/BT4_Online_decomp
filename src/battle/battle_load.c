@@ -6,6 +6,9 @@
 #include "battle/battle_setup.h"
 #include "battle/tag_team_native.h"
 #include "battle/btl_seq.h"
+#ifdef PORT
+static int sDiosTubeHits, sDiosTubeCounters, sDiosTubeLongest;
+#endif
 #include "sys/common.h"
 #include "sys/file.h"
 #include "sys/heap.h"
@@ -14,6 +17,10 @@
 #include "sys/save.h"
 #ifdef PORT
 #include "battle/bt4_potara.h"
+#ifdef BT4_TAG_TEAM_EXPANDED
+#include "battle/bt4_balance.h"
+#include "bt4_goku_costumes.h"
+#endif
 #endif
 
 #ifdef PORT
@@ -425,6 +432,7 @@ s32 BtlLoad_StepObject(BtlJob *job) {
     return 0;
 }
 
+
 /* Job: loads a side's character (model, voice bank, data block) and swaps it in. */
 s32 TagBattle_VoiceBank(s32 chara){return BTL_VOICE_FILE(chara,gSaveData->flags&SAVE_FLAG_VOICE);}
 s32 BtlLoad_StepChara(BtlJob *job) {
@@ -720,6 +728,9 @@ s32 BtlLoad_RequestStageChange(s32 stage) {
         return 0;
     }
     job = BtlJob_Alloc();
+    if (job == NULL) {
+        return 0;
+    }
     memset(job, 0, sizeof(BtlJob));
     job->step = BtlLoad_StepStageChange;
     job->state = 0;
@@ -1377,9 +1388,9 @@ void BtlMember_ApplyItems(BattleMember *m) {
     s32 stats[5];
     s32 i;
 #ifdef PORT
-    s32 online;
-    extern int Port_NetSession(void),Port_TagNetwork(void);
-    online=Port_NetSession()||Port_TagNetwork();
+    s32 restricted;
+    extern int Port_NetItemsRestricted(void),Port_TagNetwork(void),Port_TagOfflineCustom(void);
+    restricted=Port_NetItemsRestricted()||(Port_TagNetwork()&&!Port_TagOfflineCustom());
 #endif
 
 #ifdef PORT
@@ -1387,15 +1398,16 @@ void BtlMember_ApplyItems(BattleMember *m) {
        index beyond the ISO's 350-entry item table on either path. */
     for (i = 0; i < 8; ++i) {
         if (m->items.id[i] > SAVE_ITEM_COUNT ||
-            (online && !Bt4Potara_VisualItem(m->items.id[i])))
+            (restricted && !Bt4Potara_VisualItem(m->items.id[i])))
             m->items.id[i] = 0;
     }
 #endif
     ItemSet_GetStats(&m->items, stats, ability, m->chara);
 #ifdef PORT
-    if(online){
+    if(restricted){
         /* Aura Potara also contain a Ki-start bit in the original table.
-           Retain their visual component only on both online transports. */
+           Competitive matches retain only their visual component. Private
+           matches apply the authoritative equipped set in full. */
         stats[0]=stats[1]=stats[2]=stats[3]=0;
         Bt4Potara_OnlineAbilities(ability);
     }
@@ -1797,6 +1809,9 @@ void BattleSetup_FinishEx(s32 wide) {
     SETUP()->unk5A0 = 1;
     memset(&gBattleReplay, 0, sizeof(BtlReplay));
     gBattleReplay.setup = *SETUP();
+#ifdef PORT
+    sDiosTubeHits = sDiosTubeCounters = sDiosTubeLongest = 0;
+#endif
 }
 
 /* Returns the replay block (and its size) for saving; clears its two trailing words. */
@@ -1811,6 +1826,113 @@ BtlReplay *BattleReplay_GetBuffer(s32 *size) {
     rep->unk1ABA4 = 0;
     return rep;
 }
+
+#ifdef PORT
+/* Rebuild the setup from validated selections. Only the portable controller
+   tracks cross the network, never the native memory-card block or its pointers. */
+#include "bt4_dios_tube.h"
+#include "battle/btl_replay.h"
+extern s32 Bt4_DiosTubeValidOutfit(s32 chara,s32 costume);
+
+extern int Port_RankedActive(void);
+
+void BattleReplay_RankedHit(int combo) {
+    if(!Port_RankedActive() || BtlSeq_GetState()!=3)return;
+    if(sDiosTubeHits<1000)++sDiosTubeHits;
+    if(combo>sDiosTubeLongest)sDiosTubeLongest=combo>100?100:combo;
+}
+
+void BattleReplay_RankedCounter(void) {
+    if(Port_RankedActive() && BtlSeq_GetState()==3 && sDiosTubeCounters<128)++sDiosTubeCounters;
+}
+
+void BattleReplay_RankedStats(int stats[3]) {
+    stats[0]=sDiosTubeHits;
+    stats[1]=sDiosTubeCounters;
+    stats[2]=sDiosTubeLongest;
+}
+
+#include "sys/rand.h"
+extern u32 gRandState[RAND_N];
+extern s32 gRandIndex;
+extern unsigned long long gPortRandNext;
+static unsigned sDiosRandom[BT4_DIOS_RANDOM_WORDS];
+static int sDiosRestoreRandom;
+
+void BattleReplay_DiosRandomAtLoad(void) {
+    if (sDiosRestoreRandom) {
+        memcpy(gRandState, sDiosRandom, sizeof(gRandState));
+        gRandIndex = sDiosRandom[RAND_N];
+        gPortRandNext = ((unsigned long long)sDiosRandom[RAND_N + 2] << 32) | sDiosRandom[RAND_N + 1];
+        sDiosRestoreRandom = 0;
+    } else if (Port_RankedActive()) {
+        memcpy(sDiosRandom, gRandState, sizeof(gRandState));
+        sDiosRandom[RAND_N] = gRandIndex;
+        sDiosRandom[RAND_N + 1] = (unsigned)gPortRandNext;
+        sDiosRandom[RAND_N + 2] = (unsigned)(gPortRandNext >> 32);
+    }
+}
+
+const unsigned *BattleReplay_DiosRandom(void) {
+    return sDiosRandom;
+}
+
+s32 Bt4_DiosTubePrepareReplay(const Bt4DiosReplay *source) {
+    BtlReplay *replay;
+    BtlReplayTracks *tracks;
+    s32 side, frames=source->frames;
+    if(source->stage<0||source->stage>34||source->time<0||source->time>7||frames<30||frames>BTL_REPLAY_FRAMES)return 0;
+    for(side=0;side<2;++side){
+        if(!Bt4_DiosTubeValidOutfit(source->fighters[side][0],source->fighters[side][1]) ||
+           source->trackFrames[side]<30 || source->trackFrames[side]>frames)return 0;
+    }
+    replay=Heap_Alloc(sizeof(*replay),0x40,0,HEAP_ANY);
+    if(!replay)return 0;
+    Battle_ClearWork();
+    BattleSetup_SetRule(0,0,8,source->time,1,source->stage,0);
+    for(side=0;side<2;++side){
+        BattleSetup_SetSide(side,0,side,1,1,1,0,NULL);
+        BattleSetup_SetMember(side,0,source->fighters[side][0],source->fighters[side][1],0,0,100.0f,NULL);
+    }
+    BattleSetup_Finish();
+    *replay=gBattleReplay;
+    tracks=(BtlReplayTracks *)&replay->data;
+    for(side=0;side<2;++side){
+        const u8 *input=source->inputs+side*frames*6;
+        const s32 count=source->trackFrames[side];
+        memcpy(tracks->track[side].stick,input,count*2);
+        memcpy(tracks->track[side].buttons,input+frames*2,count*4);
+        tracks->track[side].count=count;
+    }
+    side=BattleReplay_Load(replay,sizeof(*replay));
+    if (side && source->hasRandom) {
+        memcpy(sDiosRandom, source->random, sizeof(sDiosRandom));
+        sDiosRestoreRandom = 1;
+    }
+    Heap_Free(replay);
+    return side;
+}
+
+const void *BattleReplay_RankedInputs(void) {
+    const BattleSetup *setup=&gBattleReplay.setup;
+    if(gBattleReplay.active || setup->rule.mode!=0 || setup->script ||
+       setup->sides[0].memberCount!=1 || setup->sides[1].memberCount!=1) return NULL;
+    return &gBattleReplay.data;
+}
+
+s32 BattleReplay_RankedField(s32 field) {
+    const BattleSetup *setup=&gBattleReplay.setup;
+    switch(field){
+    case 0:return setup->rule.stage;
+    case 1:return setup->sides[0].members[0].chara;
+    case 2:return setup->sides[0].members[0].costume;
+    case 3:return setup->sides[1].members[0].chara;
+    case 4:return setup->sides[1].members[0].costume;
+    case 5:return setup->rule.timeLimit;
+    default:return -1;
+    }
+}
+#endif
 
 /* Installs a loaded replay block: its setup becomes the battle setup. Returns 1 when the block is valid. */
 s32 BattleReplay_Load(BtlReplay *buf, s32 size) {
@@ -1887,6 +2009,10 @@ s32 Battle_GetScript(void) {
 
 /* 1 when the battle is drawn in split-screen. */
 s32 Battle_IsSplitScreen(void) {
+#ifdef PORT
+    extern s32 Port_PresentationSplitDrawing(s32);
+    if(Port_PresentationSplitDrawing(-1))return 1;
+#endif
     return SETUP()->rule.screenMode == 1;
 }
 
@@ -1968,7 +2094,11 @@ s32 BattleSide_GetOptionB(s32 side) {
 
 /* Returns the side's controller number. */
 s32 BattleSide_GetPad(s32 side) {
-    return Side(side)->pad;
+    s32 pad=Side(side)->pad;
+#ifdef BT4_TAG_TEAM_EXPANDED
+    extern s32 TagFusion_Pad(s32,s32);pad=TagFusion_Pad(side,pad);
+#endif
+    return pad;
 }
 
 /* Returns who controls the side (0 pad, 2 CPU). */

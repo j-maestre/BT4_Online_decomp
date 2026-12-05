@@ -30,15 +30,16 @@ extern void Port_SettingsWrite(void);
 extern int Port_PageAspectMilli(void);
 extern int Port_GameProfileEnglish(void);
 extern void PortDrill_Force(int on);
+extern int Port_NetSpeedStandard(void);
 
 enum { AT_LIST, AT_FIUM };
 #define AT_TRAININGS 1
-#define AT_FIUM_ROWS 3 /* attacks, pause, start */
+#define AT_FIUM_ROWS 4 /* attacks, pause, speed, start */
 
 typedef struct AdvTrain {
     s32 page;
     s32 cur[2];
-    s32 mix, rest;
+    s32 mix, rest, fast;
     s32 frames, pageFrom;
     s32 leaving, start;
     void *winRes;
@@ -154,11 +155,15 @@ static void At_FiumUpdate(void) {
         s32 r = sAt->rest + side * 5;
         sAt->rest = r < 10 ? 10 : r > 90 ? 90 : r;
         Snd_PlaySe(1, 0);
+    } else if (side != 0 && sAt->cur[1] == 2) {
+        sAt->fast = !sAt->fast;
+        Snd_PlaySe(1, 0);
     }
     if (pad->gamePressed & (PADG_CROSS | PADG_START)) {
         Snd_PlaySe(1, 1);
         Port_SettingSave("train_drill_mix", sAt->mix);
         Port_SettingSave("train_drill_rest", sAt->rest);
+        Port_SettingSave("train_drill_speed", sAt->fast ? Port_NetSpeedStandard() : 100);
         Port_SettingsWrite();
         sAt->start = 1;
         sAt->leaving = 1;
@@ -200,7 +205,7 @@ static void At_Row(f32 y, char *text, char *value, s32 chosen, f32 slide) {
 static void At_Draw(void) {
     f32 slide = (1.0f - At_In()) * -160.0f;
     char *box;
-    char rest[48];
+    char rest[48], speed[48];
 
     At_Backdrop();
     IconWin_Draw();
@@ -222,11 +227,16 @@ static void At_Draw(void) {
         sprintf(rest, At_L("%d ticks (%d.%d s)", "%d ticks (%d.%d s)"), sAt->rest, sAt->rest / 30, (sAt->rest % 30) * 10 / 30);
         At_Row(100.0f, At_L("Ataques", "Attacks"), At_MixName(sAt->mix), sAt->cur[1] == 0, slide);
         At_Row(134.0f, At_L("Pausa entre ataques", "Pause between attacks"), rest, sAt->cur[1] == 1, slide);
-        At_Row(180.0f, At_L("Empezar: elegir personajes", "Start: choose fighters"), NULL, sAt->cur[1] == 2, slide);
+        if (sAt->fast) sprintf(speed, At_L("Competitivo (%d%%)", "Competitive (%d%%)"), Port_NetSpeedStandard());
+        else sprintf(speed, "%s", At_L("Normal (100%)", "Normal (100%)"));
+        At_Row(168.0f, At_L("Velocidad del juego", "Game speed"), speed, sAt->cur[1] == 2, slide);
+        At_Row(214.0f, At_L("Empezar: elegir personajes", "Start: choose fighters"), NULL, sAt->cur[1] == 3, slide);
         box = sAt->cur[1] == 0 ? At_L("Qu\303\251 lanza la CPU: golpes cuerpo a cuerpo, t\303\251cnicas o ambos.",
                                       "What the CPU throws: melee hits, techniques or both.")
             : sAt->cur[1] == 1 ? At_L("Tiempo de descanso entre ataque y ataque. Menos pausa es m\303\241s dif\303\255cil.",
                                       "The rest between attacks. Less is harder.")
+            : sAt->cur[1] == 2 ? At_L("Competitivo: el juego va a la velocidad de las partidas online (como en el competitivo). Solo en estos combates.",
+                                      "Competitive: the game runs at online play's speed. Only in these fights.")
                                : At_L("Elige tu personaje, el rival y el escenario. Fija al rival (lock-on) para que el c\303\255rculo esquive.",
                                       "Choose your fighter, the rival and the stage. Lock on so that circle evades.");
     }
@@ -244,6 +254,7 @@ s32 PortAdvTrain_Run(void) {
     if (sAt->mix < 0 || sAt->mix > 2) sAt->mix = 0;
     sAt->rest = Port_Setting("train_drill_rest", 30);
     if (sAt->rest < 10 || sAt->rest > 90) sAt->rest = 30;
+    sAt->fast = Port_Setting("train_drill_speed", 100) > 100;
     At_WinInit();
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {

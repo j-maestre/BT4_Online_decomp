@@ -100,7 +100,7 @@ s32 TrainMode_Main(void) {
                     extern int PortDrill_Forced(void);
                     extern s32 gPortScreen;
                     if (PortDrill_Forced()) {
-                        gPortScreen = 2; /* PORT_SCREEN_ADVTRAIN (menu/port_screen.h) */
+                        { extern int PortScreen_AdvTrainId(void); gPortScreen = PortScreen_AdvTrainId(); } /* PORT_SCREEN_ADVTRAIN (menu/port_screen.h) */
                         gProgress->mode = 80; /* MPROG_MODE_PORT_SCREEN */
                         result = 0;
                         done = 1;

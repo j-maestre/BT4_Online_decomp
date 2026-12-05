@@ -11,7 +11,9 @@ static void TeamSel_TagDrawFilter(void);
 #include "sys/save.h"
 #ifdef PORT
 #include "battle/col_c.h" /* FontStyle / FONT_ALIGN_* / FONT_SHADOW_*, for the names of added songs */
+extern s32 ChrGrid_Random(const void *, s32, s32, s32 (*)(s32, s32), s32 *);
 #include "plat_songs.h"   /* the songs added from outside the disc (the music select) */
+#include "bt4_goku_costumes.h"
 /* The port's song-name overlay (port/src/gs/ui.cpp / gs_draw.c), as the duel's select uses it (menu_c_e.c). */
 extern volatile int gUiSongX, gUiSongY, gUiSongW, gUiSongH;
 extern volatile int gUiSongIdx, gUiSongReady, gUiSongLit;
@@ -54,7 +56,7 @@ TeamSel *gTeamSel = NULL;
 
 extern s32 ChrTbl_GetCost(s32 chara);
 extern s32 ChrTbl_IsRelated(s32 a, s32 b);
-extern void Bt4Costume_AttachCaption(MFlash *flash, MFlashRef *ref, s32 number, s32 total, const u16 *name, void *storage);
+extern void Bt4Costume_AttachCaption(MFlash *flash, MFlashRef *ref, s32 chara, s32 number, s32 total, const u16 *name, void *storage);
 extern void TextBox_Init(MTextBox *box, void *text, u32 preset);
 extern void TextBox_SetUnk80(MTextBox *box, s32 value);
 extern void TextBox_AttachLine(MFlash *flash, MFlashRef *ref, s32 x, s32 y, s32 line, MTextBox *box);
@@ -109,6 +111,13 @@ s32 TeamSel_IsCharaFree(s32 side, s32 chara) {
     s32 i;
 #ifdef PORT
     if(sTagSelectActive){
+#ifdef BT4_TAG_TEAM_EXPANDED
+        extern int Port_TagLocalBattle(void);
+        /* A simultaneous actor is its own slot, including duplicate fighters.
+         * Native unlock/grid validation remains separate from this check. */
+        extern int Port_TagRulesV2(void);
+        if(Port_TagLocalBattle()||Port_TagRulesV2())return 1;
+#endif
         extern int Port_TagCapacity(void),Port_TagTeam(int),Port_TagConfirmed(int),Port_TagPlayerChara(int);
         for(i=0;i<Port_TagCapacity();++i)if(Port_TagTeam(i)==side&&Port_TagConfirmed(i)&&ChrTbl_IsRelated(chara,Port_TagPlayerChara(i)))return 0;
     }
@@ -135,6 +144,13 @@ s32 TeamSel_FitsDp(s32 side, s32 chara) {
     }
     return gTeamSel->side[side]->cost + ChrTbl_GetCost(chara) <= w->dpMax;
 }
+
+#ifdef PORT
+static s32 TeamSel_RandomEligible(s32 side, s32 chara) {
+    return TeamSel_IsCharaFree(side, chara) && TeamSel_FitsDp(side, chara);
+}
+#endif
+
 
 /* Takes member `idx` out of a side's team: the members behind it move up and the last slot is emptied. */
 void TeamSel_RemoveMember(s32 side, s32 idx) {
@@ -274,7 +290,12 @@ void TeamSel_SetTeamTex(s32 side) {
         gTeamSel->teamTex[side][slot[i]] = NULL;
         if (i < gTeamSel->side[side]->memberCount) {
             s32 id = gTeamSel->side[side]->member[i].chara;
-            MTexRes *res = (MTexRes *)MPACK_AT(gTeamSel->chipPack, id + 1);
+            MTexRes *res;
+
+            /* Simultaneous Tag selection can confirm a later seat while
+             * earlier seats are empty. Entry zero is the pack header. */
+            if (id < 0) continue;
+            res = (MTexRes *)MPACK_AT(gTeamSel->chipPack, id + 1);
 
             gTeamSel->teamTex[side][slot[i]] = res->tex;
             if (gTeamSel->battleType == 2) {
@@ -438,6 +459,21 @@ void TeamSel_RequestStage(void) {
     if(sPortStagePictures[gTeamSel->stageBuf^1])gTeamSel->bg[1]=sPortStagePictures[gTeamSel->stageBuf^1];
 #endif
 }
+
+#ifdef PORT
+static void TeamSel_SelectRandomStage(void) {
+    s32 i;
+    for (i = 0; i < gTeamSel->stageCount; ++i) {
+        if (gTeamSel->stageIds[i] != TS_STAGE_RANDOM) continue;
+        gTeamSel->stage->col = i % TS_STAGE_COLS;
+        gTeamSel->stage->row = i / TS_STAGE_COLS;
+        gTeamSel->stage->stage = TS_STAGE_RANDOM;
+        TeamSel_SetStageChips();
+        TeamSel_RequestStage();
+        break;
+    }
+}
+#endif
 
 /* Sends the clip of one chip or plate of a movie to a label; `kind` says which clip and from which cursor. */
 void TeamSel_ClipGoto(s32 flash, s32 side, s32 kind, char *label) {
@@ -661,6 +697,10 @@ void TeamSel_Init(s32 section) {
     gTeamSel->unk3EA0 = MPACK_AT(gCommonRes->data[2], 2);
     gTeamSel->nameText = MPACK_AT(gTeamSel->res, 43);
     gTeamSel->formText = MPACK_AT(gTeamSel->res, 44);
+#ifdef BT4_TAG_TEAM_EXPANDED
+    { extern void Port_CacheFighterNames(void *,void *);
+      Port_CacheFighterNames(gTeamSel->nameText,gTeamSel->formText); }
+#endif
     gTeamSel->chipPack = (u32 *)MPACK_AT(gTeamSel->res, 45);
     for (i = 0; i < 250; i++) {
         res = (MTexRes *)MPACK_AT(gTeamSel->chipPack, i + 1);
@@ -880,15 +920,22 @@ void TeamSel_Init(s32 section) {
     gTeamSel->bgAlpha[0] = 0x80;
     gTeamSel->bgAlpha[1] = 0;
     gTeamSel->stageBuf = 1;
-    if (gTeamSel->bgmIds[gTeamSel->stage->bgm] == TS_BGM_RANDOM) {
-        Bgm_Play(PORT_BGM_FILE(Bt4_BgmRandom(gTeamSel->bgmCount,gTeamSel->bgmIds)));
-    } else {
-#ifdef PORT /* (a song added from outside the disc has a file id of its own) */
-        Bgm_Play(PORT_BGM_FILE(gTeamSel->bgmIds[gTeamSel->stage->bgm]));
-#else
-        Bgm_Play(gTeamSel->bgmIds[gTeamSel->stage->bgm] + 0x816);
-#endif
+#ifdef PORT
+    s32 track = PortSongs_SelectorTrack(gTeamSel->bgmIds, gTeamSel->bgmCount - 1);
+    for (i = 0; i < gTeamSel->bgmCount; ++i) {
+        if (gTeamSel->bgmIds[i] == track) {
+            gTeamSel->stage->bgm = gTeamSel->stage->bgmCursor = i;
+            break;
+        }
     }
+    Bgm_Play(PORT_BGM_FILE(track));
+#else
+    if (gTeamSel->bgmIds[gTeamSel->stage->bgm] == TS_BGM_RANDOM) {
+        Bgm_Play(Bt4_BgmRandom(gTeamSel->bgmCount,gTeamSel->bgmIds) + 0x816);
+    } else {
+        Bgm_Play(gTeamSel->bgmIds[gTeamSel->stage->bgm] + 0x816);
+    }
+#endif
     for (i = 0; i < TEAMSEL_SIDES; i++) {
         TextBox_Init(&gTeamSel->nameBox[i], gTeamSel->nameText, i + 1);
         TextBox_SetUnk80(&gTeamSel->nameBox[i], 1);
@@ -1239,13 +1286,14 @@ void TeamSel_Draw(void) {
             Flash_ClipSetFlags(flash, &ref, 2, 0);
         }
         if (gTeamSel->side[i]->chara >= 0) {
+            const s32 labelChara = Bt4_GokuOutfitLabelChara(gTeamSel->side[i]->chara);
             *(void **)((u8 *)&gTeamSel->costumeBox[i] + 4) =
-                (u8 *)gTeamSel->costumeText + ((u32 *)gTeamSel->costumeText)[1 + gTeamSel->side[i]->chara];
+                (u8 *)gTeamSel->costumeText + ((u32 *)gTeamSel->costumeText)[1 + labelChara];
             Flash_FindLabel(flash, NULL, "mc_color_name_text", &ref);
             if(gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color>=0 && gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color<gTeamSel->colorCount[i]) {
                 u32 *row = *(u32 **)((u8 *)&gTeamSel->costumeBox[i] + 4);
                 const u16 *label = (const u16 *)((u8 *)row + (row[1 + gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color] & ~3u));
-                Bt4Costume_AttachCaption(flash, &ref, gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color + 1, gTeamSel->colorCount[i], label, &gTeamSel->costumeBox[i]);
+                Bt4Costume_AttachCaption(flash, &ref, gTeamSel->side[i]->chara, gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color + 1, gTeamSel->colorCount[i], label, &gTeamSel->costumeBox[i]);
             } else {
                 /* Native TextBox_AttachLine also clears its callback for line -1. */
                 TextBox_AttachLine(flash, &ref, 0, 0, -1, &gTeamSel->costumeBox[i]);
@@ -2035,6 +2083,13 @@ f32 TeamSel_Input(s32 *result) {
                         TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_CUSTOM_CHIP, "fl_off_start");
                     } else {
                         if (CUR_CELL.id == TS_RANDOM) {
+#ifdef PORT
+                            chara = ChrGrid_Random(gTeamSel->cells[CUR_N], gTeamSel->masterCount[CUR_N], CUR_N, TeamSel_RandomEligible, &idx);
+                            if (chara < 0) {
+                                Snd_PlaySe(1, 7);
+                                continue;
+                            }
+#else
                             /* draw a character (and one of its forms) until one is not related to another member */
                             do {
                                 for (;;) {
@@ -2049,6 +2104,7 @@ f32 TeamSel_Input(s32 *result) {
                                                 .form[Rand_Range(gTeamSel->cells[CUR_N][idx].formCount)];
                                 }
                             } while (!TeamSel_IsCharaFree(CUR_N, chara));
+#endif
                             CUR_MEMBER.chara = chara;
                         } else {
                             CUR_MEMBER.chara = CUR_CELL.id;
@@ -2272,6 +2328,9 @@ f32 TeamSel_Input(s32 *result) {
                     /* both teams are complete: on to the stage */
                     Flash_GotoLabel(&gTeamSel->flash[0], "fl_map", 1);
                     IconWin_Open();
+#ifdef PORT
+                    TeamSel_SelectRandomStage();
+#endif
                     TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_on_start");
                     gTeamSel->flags |= TEAMSEL_STAGE;
                     gTeamSel->faceMask = 1;

@@ -143,7 +143,11 @@ void Port_GameSpeedSet(int percent) {
 int Port_SpeedMilli(void) {
     extern int Port_TagBattleRenderActive(void);
     if(Port_TagBattleRenderActive())return 1140;
-    return Port_NetSession() || Port_NetActive() ? Port_NetSpeedMilli() : Port_GameSpeed() * 10;
+    if (Port_NetSession() || Port_NetActive()) return Port_NetSpeedMilli();
+    {   extern int PortDrill_SpeedPercent(void); /* (the trainer's fights: its own speed, src/menu/port_advtrain.c) */
+        int drill = PortDrill_SpeedPercent();
+        if (drill > 0) return drill * 10; }
+    return Port_GameSpeed() * 10;
 }
 /* BT3_LAG_LOG=1: when things happen in a tick, in microseconds since the start: V a vertical blank (after its wait),
    R a pad read, E the window's events taken (which is when a controller's state is renewed), S a picture handed to
@@ -551,6 +555,10 @@ static int pad_read(int socket, unsigned char *data) {
         PORT_HOST static int said = 0;
         Port_StateTouch(data, 18);
         if (fread(data, 1, 18, sPadPlay) == 18) {
+            if (getenv("BT4_RENDER_TEST") && getenv("BT4_EMOTE_WHEEL_TEST")) {
+                extern void PortInput_EmoteWheelTestPad(int, unsigned char *);
+                PortInput_EmoteWheelTestPad(socket, data);
+            }
             return 18;
         }
         if (!said) {
