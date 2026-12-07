@@ -407,6 +407,17 @@ s32 BtlCharApi_GetHp(s32 objId) {
     return 0;
 }
 
+#ifdef PORT
+/* testing the online resync (gs/net.c, BT3_TEST_DIVERGE): this copy's first fighter loses some health that the
+   other copy's does not, as a desync would */
+void PortTest_Diverge(void) {
+    BtlCapiBChr *chr = BtlChar_FindByObjId(0);
+    if (chr != NULL) {
+        BtlMember_GetActiveGauge(chr)->hp -= 3000;
+    }
+}
+#endif
+
 /* Its maximum. */
 s32 BtlCharApi_GetHpMax(s32 objId) {
     BtlCapiBChr *chr = BtlChar_FindByObjId(objId);

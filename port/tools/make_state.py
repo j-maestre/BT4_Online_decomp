@@ -17,6 +17,11 @@ from toolchain import OBJ, DATA, EXE, MAC
 
 PORT_STATE = {"headless", "mathf_pc", "plat_file", "plat_libm", "plat_mc", "plat_mem", "plat_sndstate", "plat_stub", "plat_sys", "softfloat_ps2",
               "vu0_a", "vu0_b", "gs_marker"}
+# The port's files whose variables are part of the state but hold this machine's own facts (where its stack is, its
+# open files, its pads and sockets, the sound streams it plays): an online resync (gs/net_resync.inc) copies the
+# other machine's game state over this one's and keeps these as they are here. Listed after the ranges, after a
+# line "2 0".
+RESYNC_KEEP = {"plat_file", "plat_mc", "plat_mem", "plat_stub", "plat_sndstate"}
 WRITABLE = (".data", ".bss", ".sdata", ".sbss", ".ldata", ".lbss", ".tbss", ".tdata")
 
 def is_game(obj):
@@ -57,7 +62,7 @@ def mac_map(text):
         if size == 0 or not any(x <= a < y for x, y in writable):
             continue
         (ranges if is_game(files.get(int(m.group(3)), "")) else others).append((a - window, a - window + size))
-    return ranges, others, "".join(f"   0x{v:x} {k}\n" for k, v in marks.items())
+    return ranges, others, "".join(f"   0x{v:x} {k}\n" for k, v in marks.items()), []
 
 def linux_map(text):
     """GNU ld's map: input sections, each with its object."""
@@ -65,6 +70,7 @@ def linux_map(text):
     out = None
     ranges = []
     others = []
+    keep = []
     lines = text.splitlines()
     i = 0
     while i < len(lines):
@@ -88,14 +94,17 @@ def linux_map(text):
         addr, size, obj = int(parts[1], 16), int(parts[2], 16), " ".join(parts[3:])
         if size and addr:
             (ranges if is_game(obj) else others).append((addr, addr + size))
-    return ranges, others, text
+            name = pathlib.Path(obj.split("(")[0]).name
+            if is_game(obj) and name.startswith("pc_") and pathlib.Path(name).stem[3:] in RESYNC_KEEP:
+                keep.append((addr, addr + size))
+    return ranges, others, text, keep
 
 def main():
     text = pathlib.Path(str(EXE) + ".map").read_text(errors="replace")
     if MAC:
-        ranges, others, text = mac_map(text)
+        ranges, others, text, keep = mac_map(text)
     else:
-        ranges, others, text = linux_map(text)
+        ranges, others, text, keep = linux_map(text)
     ranges.sort()
     others.sort()
     starts = [x for x, _ in others]
@@ -120,7 +129,15 @@ def main():
             sys.exit(f"make_state: {name} is not in the map")
         marks.append(f"{k:x} {int(m.group(1), 16):x}\n")
     path = pathlib.Path(str(EXE) + ".mem")
-    path.write_text("".join(marks) + "".join(f"{a:x} {b - a:x}\n" for a, b in merged))
+    keep.sort()
+    kept = []
+    for a, b in keep:
+        if kept and a <= kept[-1][1]:
+            kept[-1][1] = max(kept[-1][1], b)
+        else:
+            kept.append([a, b])
+    path.write_text("".join(marks) + "".join(f"{a:x} {b - a:x}\n" for a, b in merged) +
+                    ("2 0\n" + "".join(f"{a:x} {b - a:x}\n" for a, b in kept) if kept else ""))
     print(f"{path.name}: {len(merged)} ranges of game variables, {sum(b - a for a, b in merged):,} bytes")
 
 if __name__ == "__main__":

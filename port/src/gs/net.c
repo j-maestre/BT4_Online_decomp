@@ -686,6 +686,16 @@ static void note_put(NoteLog *l, uint32_t tick, uint64_t v);
 static uint32_t sApartAt;   /* the first blank whose notes differed (0: none in this session) */
 static unsigned sApartCount;
 
+/* The online resync (net_resync.inc, below): its packets, the host's proposal when the notes differ, and the
+   blanks whose notes are from before a resync. */
+enum { T_RS_FIRST = 60, T_RS_LAST = 64 };
+static void rs_packet(const uint8_t *pkt, int n, uint32_t type);
+static int rs_apart(uint32_t was, unsigned tick);
+static int rs_ignore(uint32_t tick);
+static void rs_reset(void);
+extern uint64_t Port_ResyncLayout(void);
+extern const char *PortOnline_Text(const char *text);
+
 static int desync_ends(void) {
     extern int Port_Setting(const char *name, int def);
     if (getenv("BT3_NET_DESYNC_END") != NULL) {
@@ -724,7 +734,7 @@ static void sync_check(uint32_t sure, unsigned tick) {
         if (o->tick != 0 && o->tick <= sure) {
             const SyncNote *m = &sSyncMine[k];
             uint32_t was = o->tick;
-            int differ = m->tick == was && m->value != o->value;
+            int differ = m->tick == was && m->value != o->value && !rs_ignore(was);
             o->tick = 0;
             sSyncCompared += m->tick == was;
             if (differ) {
@@ -737,8 +747,13 @@ static void sync_check(uint32_t sure, unsigned tick) {
                         sByeWhy = BYE_APART;
                         ended("The two games no longer agree (desync): the match has ended.", tick);
                     }
-                    Port_UiNotice("The two games no longer agree (desync): your screen and the other player's may now show different fights.");
+                    if (Port_ResyncLayout() != 0 && getenv("BT3_NET_NO_RESYNC") == NULL) {
+                        Port_UiNotice(PortOnline_Text("The two games no longer agree (desync): trying to synchronize them again..."));
+                    } else {
+                        Port_UiNotice("The two games no longer agree (desync): your screen and the other player's may now show different fights.");
+                    }
                 }
+                rs_apart(was, tick);
             }
         }
     }
@@ -1911,6 +1926,8 @@ static int receive(void) {
                 uint32_t answer[4] = {MAGIC, T_ARRIVED, sMyArrival, 1};
                 send_to_peer(answer, (int)sizeof(answer));
             }
+        } else if (type >= T_RS_FIRST && type <= T_RS_LAST && sConnected) {
+            rs_packet(pkt, n, type);
         } else if (type == T_INPUT && n >= IN_HEAD && (sConnected || sMode == 1)) { /* (the joining side: not before the host's answer) */
             uint32_t base, count, i, other = (uint32_t)!sMe;
             {
@@ -2170,6 +2187,7 @@ static void net_start(int role, const char *host, const char *join) {
     sTheirAhead = 0;
     sBalance = 0;
     sRollbacks = sRollTicks = sStalls = 0;
+    rs_reset();
     if (getenv("BT3_NET_SCRIPT") != NULL) {
         sScript = fopen(getenv("BT3_NET_SCRIPT"), "rb");
     }
@@ -2639,6 +2657,30 @@ static void bye_at_exit(void) {
  * that blank's save and runs up to the present again, without picture or sound (gPortResim), now with the right
  * input. It never runs more than sRollMax blanks ahead of the other player's last known input: there it waits.
  */
+#define XXH_INLINE_ALL
+#include "../../third_party/xxhash/xxhash.h"
+#include "net_resync.inc"
+static int rs_ignore(uint32_t tick) { return sRsIgnore != 0 && tick <= sRsIgnore; }
+/* testing the resync: BT3_TEST_DIVERGE=<blank>: from that blank on (once, at a blank no rollback can undo) this copy's
+   fight changes on its own, as in a desync (btl_capi_b.c) */
+static void test_diverge(unsigned tick) {
+    static int diverged;
+    extern void PortTest_Diverge(void);
+    if (!diverged && getenv("BT3_TEST_DIVERGE") != NULL && tick >= (unsigned)atoi(getenv("BT3_TEST_DIVERGE"))) {
+        diverged = 1;
+        PortTest_Diverge();
+        if (getenv("BT3_TEST_DIVERGE_MOVE") != NULL) {
+            extern void PortTest_DivergeMove(void);
+            PortTest_DivergeMove();
+        }
+        fprintf(stderr, "bt3: net: testing: this copy's fight was changed at blank %u\n", tick);
+    }
+}
+/* the agreed blank waits for every input before it (a resync is done where nothing is left to run again) */
+static int rs_wants_inputs(unsigned tick, uint32_t have) {
+    return sRsState == RS_AGREED && (uint32_t)tick == sRsAt && have < (uint32_t)tick;
+}
+
 static void roll_tick(unsigned tick) {
     uint32_t other = (uint32_t)!sMe, t, limit;
     uint64_t t0, last;
@@ -2663,12 +2705,13 @@ static void roll_tick(unsigned tick) {
         if (sGone) {
             gone(tick);
         }
+        rs_tick(tick);
         t0 = last = SDL_GetTicksNS();
-        if (tick >= sHave[other] + (uint32_t)sRollMax) {
+        if (tick >= sHave[other] + (uint32_t)sRollMax || rs_wants_inputs(tick, sHave[other])) {
             WaitMark w = wait_begin(t0);
             sStalls++;
             sSecWaits++;
-            while (tick >= sHave[other] + (uint32_t)sRollMax) {
+            while (tick >= sHave[other] + (uint32_t)sRollMax || rs_wants_inputs(tick, sHave[other])) {
                 uint64_t now = SDL_GetTicksNS();
                 if (now - last > 4000000ull) {
                     send_inputs();
@@ -2724,11 +2767,17 @@ static void roll_tick(unsigned tick) {
             Port_RollBack((int)(tick - t)); /* does not return: goes on after blank t's Port_RollSave below */
         }
         sync_check(sChecked, tick); /* (every blank below sChecked was run with their real input) */
+        if (sRsState == RS_AGREED && (uint32_t)tick == sRsAt && sChecked >= (uint32_t)tick) {
+            rs_run(tick); /* (the online resync: both sides at this blank, nothing left to run again) */
+        }
         if (tick % 600 == 0 && getenv("BT3_GS_VERBOSE") != NULL) {
             fprintf(stderr, "net: blank %u: %u rollbacks (%.1f blanks each), %u waits in the last 600 blanks; ahead %d, they %d, slowed %u ms; %u checks against the other copy\n", tick, sRollbacks,
                     sRollbacks != 0 ? (double)sRollTicks / sRollbacks : 0.0, sStalls, (int)sMyAhead, (int)sTheirAhead, sSlowed, sSyncCompared);
             sRollbacks = sRollTicks = sStalls = sSlowed = sSyncCompared = 0;
         }
+    }
+    if (!sResim && sChecked == tick) {
+        test_diverge(tick);
     }
     if (Port_RollSave() != 0) {
         sTick = tick; /* back at this blank, to run from here again */
@@ -3105,6 +3154,7 @@ void Port_NetBeginTick(unsigned tick) {
     if (sGone >= 3) {
         gone(tick);
     }
+    rs_tick(tick);
     t0 = last = SDL_GetTicksNS();
     if (sHave[!sMe] <= tick) {
         WaitMark w = wait_begin(t0);
@@ -3130,8 +3180,12 @@ void Port_NetBeginTick(unsigned tick) {
     sWaitNs += SDL_GetTicksNS() - t0;
     sWaits++;
     ranked_outcome(tick);
+    test_diverge(tick);
     sync_note(tick); /* (nothing is guessed here: every blank is sure when it begins) */
     sync_check(tick, tick);
+    if (sRsState == RS_AGREED && (uint32_t)tick == sRsAt) {
+        rs_run(tick); /* (the online resync: both sides at this blank, every input before it known) */
+    }
     {   /* (the meter, when the two copies wait for each other every blank: time waited, and blanks that waited
            more than a millisecond) */
         unsigned ms = (unsigned)((SDL_GetTicksNS() - t0) / 1000000ull);

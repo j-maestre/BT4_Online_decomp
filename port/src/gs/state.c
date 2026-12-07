@@ -42,6 +42,11 @@ int gPortResim; /* gs_internal.h: frames are being re-run, without picture or so
 static struct { const uint8_t *p; size_t n; const char *what; } sRegion[MAX_REGIONS];
 static int sRegions = -1;
 static int sListed; /* the list of the game's variables was found: without it a saved state is not whole */
+/* The port's variables inside those ranges that hold this machine's own facts (make_state.py's RESYNC_KEEP): an
+   online resync (gs/net_resync.inc) keeps them as they are here. */
+#define MAX_KEEP 256
+static struct { uint8_t *p; size_t n; } sKeep[MAX_KEEP];
+static int sKeeps;
 
 static void regions_init(void) {
     char exe[1024], path[1100];
@@ -71,8 +76,23 @@ static void regions_init(void) {
                next to the old files) names addresses that are something else here, code among them, and the
                first state put back was written over that: a crash at the start of an online match. */
             extern unsigned gPortVBlanks; /* plat_stub.c */
-            int marks = 0;
+            int marks = 0, keeping = 0;
             while (sRegions < MAX_REGIONS - 2 && fscanf(fp, "%llx %llx", &a, &size) == 2) {
+                if (a == 2) { /* the kept ranges follow */
+                    keeping = 1;
+                    continue;
+                }
+                if (keeping) {
+                    if (sKeeps < MAX_KEEP) {
+#ifdef __APPLE__
+                        sKeep[sKeeps].p = (uint8_t *)Port_Ptr((uint32_t)a);
+#else
+                        sKeep[sKeeps].p = (uint8_t *)(uintptr_t)a;
+#endif
+                        sKeep[sKeeps++].n = (size_t)size;
+                    }
+                    continue;
+                }
                 if (a < 2) {
 #ifdef __APPLE__ /* (the list holds game addresses: offsets in the window, port_addr.h) */
                     marks += size == Port_Addr(a == 0 ? (const void *)&gPortResim : (const void *)&gPortVBlanks);
@@ -97,6 +117,7 @@ static void regions_init(void) {
                                 "without rollback. Copy ALL the files of a release, not only the program.\n", path);
                 Port_UiNotice("Files of two different releases are mixed: copy all the files of the release, not only the program.");
                 sRegions = 0;
+                sKeeps = 0;
             }
             sListed = sRegions > 0;
         }
@@ -754,6 +775,48 @@ void Port_RollBack(int k) {
     roll_back(k);
 }
 
+/* For the online resync (gs/net_resync.inc): the regions of the game's state that are at the same place in both
+   machines' memory (its variables, its heap, the scratchpad; not the port's own blocks nor the stack), the
+   port's variables inside them that stay this machine's, a number for where they all are (the two machines'
+   must match), and the ring of saves forgotten once the state was replaced. */
+int Port_ResyncRegions(void) {
+    if (sRegions < 0) {
+        regions_init();
+    }
+    return sListed ? sRegions : 0;
+}
+uint8_t *Port_ResyncRegion(int i, size_t *n) {
+    *n = sRegion[i].n;
+    return (uint8_t *)sRegion[i].p;
+}
+int Port_ResyncKeeps(void) {
+    return sKeeps;
+}
+uint8_t *Port_ResyncKeep(int i, size_t *n) {
+    *n = sKeep[i].n;
+    return sKeep[i].p;
+}
+uint64_t Port_ResyncLayout(void) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    int i;
+    if (Port_ResyncRegions() == 0) {
+        return 0;
+    }
+    for (i = 0; i < sRegions; i++) {
+        h = (h ^ (uint64_t)(uintptr_t)sRegion[i].p) * 0x100000001B3ull;
+        h = (h ^ (uint64_t)sRegion[i].n) * 0x100000001B3ull;
+    }
+    for (i = 0; i < sKeeps; i++) {
+        h = (h ^ (uint64_t)(uintptr_t)sKeep[i].p) * 0x100000001B3ull;
+        h = (h ^ (uint64_t)sKeep[i].n) * 0x100000001B3ull;
+    }
+    return h != 0 ? h : 1;
+}
+void Port_RollForget(void) {
+    sRollLoading = 0;
+    roll_forget();
+}
+
 #define SYNC_MAX_DEPTH 64
 
 void Port_SyncTest(unsigned vblank) {
@@ -998,6 +1061,12 @@ void Port_SessionReturn(void) {
 int Port_RollCan(void) { return 0; }
 int Port_RollSave(void) { return 0; }
 void Port_RollBack(int k) { (void)k; }
+int Port_ResyncRegions(void) { return 0; }
+uint8_t *Port_ResyncRegion(int i, size_t *n) { (void)i; *n = 0; return NULL; }
+int Port_ResyncKeeps(void) { return 0; }
+uint8_t *Port_ResyncKeep(int i, size_t *n) { (void)i; *n = 0; return NULL; }
+uint64_t Port_ResyncLayout(void) { return 0; }
+void Port_RollForget(void) {}
 void Port_StateTouch(void *p, unsigned long n) { (void)p; (void)n; }
 volatile int gPortNetWindowClose;
 void Port_SyncTest(unsigned vblank) { (void)vblank; }

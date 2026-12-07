@@ -347,6 +347,17 @@ s32 BtlCharApi_GetPlayerObjUnk58(s32 player) {
     return 0;
 }
 
+#ifdef PORT
+/* testing the online resync (gs/net.c, BT3_TEST_DIVERGE): this copy's first fighter is moved, as a desync would */
+void PortTest_DivergeMove(void) {
+    BtlCapiChr *chr = BtlChar_FindByObjId(0);
+    if (chr != NULL) {
+        BtlChar_GetPos(chr)->pos.x += 400.0f;
+        BtlChar_GetPos(chr)->pos.z -= 250.0f;
+    }
+}
+#endif
+
 /* Position: for a fighter its position plus the display offset (hover bob and shake), else the object's +0x970. */
 void BtlCharApi_GetPos(s32 objId, Vec4 *out) {
     BtlCapiChr *chr = BtlChar_FindByObjId(objId);

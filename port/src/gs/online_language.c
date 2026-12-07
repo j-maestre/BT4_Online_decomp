@@ -989,6 +989,9 @@ static const char *const kTagDevText[][3]={
 };
 
 static const char *const kPracticeAndRoomsText[][3]={
+    {"Resynchronizing with the other player...","Resincronizando con el otro jugador...","Ressincronizando com o outro jogador..."},
+    {"The two games are synchronized again.","Los dos juegos vuelven a estar sincronizados.","Os dois jogos est\u00e3o sincronizados novamente."},
+    {"The two games no longer agree (desync): trying to synchronize them again...","Los dos juegos se han desincronizado: intentando sincronizarlos de nuevo...","Os dois jogos se dessincronizaram: tentando sincroniz\u00e1-los novamente..."},
     {"Ranked points: %d","Puntos de clasificatoria: %d","Pontos de ranqueada: %d"},
     {"Ranked result","Resultado de clasificatoria","Resultado da ranqueada"},
     {"%+d points","%+d puntos","%+d pontos"},
