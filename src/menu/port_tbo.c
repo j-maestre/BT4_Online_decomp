@@ -1881,7 +1881,7 @@ static void Tb_CoopCreate(void){
 static s32 sTbCoopWant;
 static void Tb_CoopPending(s32 live){
     s32 what=sTbCoopWant;
-    if(!what||!live||sTb->mode!=TB_HUB)return; /* (asked for a nickname: Tb_NicknameUpdate opened its page; back here once saved) */
+    if(!what||!live||sTb->mode!=TB_HUB||sTb->loginOpen)return; /* (the online sign-in first: Tb_LoginUpdate) */ /* (asked for a nickname: Tb_NicknameUpdate opened its page; back here once saved) */
     if(sTb->nicknameState!=BT4_NICKNAME_READY&&sTb->nicknameState!=BT4_NICKNAME_OPTIONAL&&
        sTb->nicknameState!=BT4_NICKNAME_DISABLED){
         if(sTb->nicknameState==BT4_NICKNAME_UNAVAILABLE){sTbCoopWant=0;Port_OnlineNicknameBegin();
@@ -7047,6 +7047,7 @@ s32 PortTbo_Run(void) {
     }
     Tb_EscQuit(0);
     Tb_WinInit();
+    sTbCoopWant=0; /* (a room asked for before and given up, at the sign-in say: not this time's) */
     if(gPortTboCoop){ /* Historia cooperativa (menu/port_coop.c): done once the online nickname is known (Tb_CoopPending) */
         sTbCoopWant=gPortTboCoop;
         gPortTboCoop=0;
@@ -7303,7 +7304,7 @@ s32 PortTbo_Run(void) {
              (getenv("BT4_RENDER_TEST")&&(getenv("BT4_TBO_TOP_INPUT_TEST")||getenv("BT4_TBO_LOGIN_PREVIEW"))))&&
             (!sTagHomeEntry||!Tb_TagShellUpdate(live))) switch (sTb->mode) {
         case TB_HUB:
-            if(!sTbCoopWant)Tb_HubUpdate(live); /* (Historia cooperativa: covered until its room is made) */
+            if(!sTbCoopWant||sTb->loginOpen)Tb_HubUpdate(live); /* (Historia cooperativa: covered until its room is made, after the sign-in) */
             break;
         case TB_ONLINE_RULES:
         case TB_BANNED:
@@ -7442,13 +7443,13 @@ s32 PortTbo_Run(void) {
         IconWin_Draw();
         Tb_Draw();
         Tb_DrawText();
-        if (sTbCoopWant && sTb->mode == TB_HUB) { /* Historia cooperativa: a plain page while the room is prepared */
+        if (sTb->mode == TB_HUB && sTb->loginOpen) Tb_DrawLogin(); /* (the online sign-in, Historia cooperativa's room too waits for it) */
+        else if (sTbCoopWant && sTb->mode == TB_HUB) { /* Historia cooperativa: a plain page while the room is prepared */
             Ps_Rect(Ps_Left() - 200.0f, 0.0f, 712.0f, 448.0f, Ps_Rgba(0, 0, 0, 0x80), Ps_Rgba(0, 0, 0, 0x80));
             Ps_Align(1);
             Ps_Text(256.0f, Ps_TextTop(224.0f, 0.7f), "Creando la sala...", 0.7f, 400.0f, 0);
             Ps_Align(0);
-        } else if (sTb->mode == TB_HUB && sTb->loginOpen) Tb_DrawLogin();
-        else if (sTb->mode == TB_HUB) Tb_DrawCommunityButton(live);
+        } else if (sTb->mode == TB_HUB) Tb_DrawCommunityButton(live);
         else Ps_PromptsDraw();
         if(sTagHomeEntry&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_MENU_CAPTURE")&&sTb->frames==85){
             extern void Port_TagUiCapture(s32);Port_TagUiCapture(91);
