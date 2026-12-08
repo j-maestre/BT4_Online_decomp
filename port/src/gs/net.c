@@ -674,8 +674,20 @@ static void send_to_peer(const void *buf, int n) {
         if (muteAt == -2) {
             muteAt = getenv("BT3_NET_MUTE_AT") != NULL ? atoi(getenv("BT3_NET_MUTE_AT")) : -1;
         }
+        static uint64_t muteFrom; /* BT3_NET_MUTE_MS=<ms>: the way comes back after that long (a hiccup of the line) */
         if (muteAt >= 0 && sConnected && Port_NetTick() >= (unsigned)muteAt) {
-            return;
+            const char *ms = getenv("BT3_NET_MUTE_MS");
+            if (muteFrom == 0) {
+                muteFrom = SDL_GetTicksNS();
+                fprintf(stderr, "bt3: net: test: this game's packets stop reaching the other one\n");
+            }
+            if (ms == NULL || SDL_GetTicksNS() - muteFrom < (uint64_t)atoi(ms) * 1000000ull) {
+                return;
+            }
+            if (muteAt >= 0) {
+                fprintf(stderr, "bt3: net: test: the packets reach the other one again\n");
+                muteAt = -1;
+            }
         }
     }
     if (sLatencyMs > 0 && n <= (int)sizeof(sQueue[0].data) && sQueueTail - sQueueHead < 256) {
@@ -820,6 +832,9 @@ static int sSecWaitWhy;
 uint64_t gPortNetWaitNs;
 
 typedef struct { uint64_t t0; unsigned pkts; } WaitMark;
+/* This long without the input the game is waiting for: the other player is gone. 20 s (it was 6): a Wi-Fi or relay
+   hiccup of a few seconds froze the match and ended it for both; now it is waited out with a line on the screen. */
+#define QUIET_NS 20000000000ull
 extern void Gs_NetworkWait(int waiting);
 
 static WaitMark wait_begin(uint64_t t0) {
@@ -830,12 +845,35 @@ static WaitMark wait_begin(uint64_t t0) {
     return w;
 }
 
+/* A wait longer than a second and a half: the picture stands still, so a line says why (a stretch of a bad line is
+   ridden out, up to QUIET_NS, instead of looking like a frozen game). Cleared by wait_end. */
+static int sWaitBanner;
+static uint64_t sWaitBannerNs;
+static void wait_banner(uint64_t t0, uint64_t now) {
+    if (now - t0 < 1500000000ull || now - sWaitBannerNs < 100000000ull) {
+        return;
+    }
+    if (!sWaitBanner) {
+        fprintf(stderr, "bt3: net: no input from the other player for 1.5 s: waiting (up to %u s)\n", (unsigned)(QUIET_NS / 1000000000ull));
+    }
+    sWaitBanner = 1;
+    sWaitBannerNs = now;
+    Port_UiBanner("Unstable connection: waiting for the other player...", 0);
+    Gs_HoldFrame();
+}
+
 static void wait_end(WaitMark w, unsigned tick) {
     uint64_t now = SDL_GetTicksNS(), took = now - w.t0, gap = sInGapNs;
     unsigned got = sInPkts - w.pkts;
     int why;
 
     Gs_NetworkWait(0);
+    if (sWaitBanner) {
+        sWaitBanner = 0;
+        sWaitBannerNs = 0;
+        Port_UiBanner(NULL, 0);
+        fprintf(stderr, "bt3: net: the other player's input came again after %u ms (blank %u)\n", (unsigned)(took / 1000000ull), tick);
+    }
     gPortNetWaitNs += took;
     /* Packet waits are not rendering work. Keep their elapsed time out of the
        graphics backlog, as Tag Team does when its authoritative queue resumes. */
@@ -2674,7 +2712,6 @@ static void sample_local(unsigned tick) {
     sHave[sMe] = at + 1;
 }
 
-#define QUIET_NS 6000000000ull /* this long without the input the game is waiting for: the other player is gone */
 
 static void ended(const char *why, unsigned tick) {
     /* A transport-triggered exit is never a voluntary surrender. */
@@ -2697,7 +2734,11 @@ static void gone(unsigned tick) {
     if (sGone == 1 && Lobby_Active()) {
         /* a lobby's match: the other copy left the match on its own, which is the owner's way back (the menus) or
            its leaving the lobby (then the owner's word of it follows) */
-        ended("Back to the lobby.", tick);
+        fprintf(stderr, "bt3: net: the other player's game left the match: %s\n",
+                sByeHeard == BYE_LOST ? "it stopped hearing this game (a connection problem)" :
+                sByeHeard == BYE_QUIT ? "it was closed" : sByeHeard == BYE_LEFT ? "its player left (the menus)" : "no reason given");
+        ended(sByeHeard == BYE_LOST ? "Back to the lobby: the connection between the two games was lost." :
+              sByeHeard == BYE_QUIT ? "Back to the lobby: the other player's game was closed." : "Back to the lobby.", tick);
     }
     if (sByeWhy == 0) {
         sByeWhy = BYE_LEFT; /* (this game leaves because the other one did) */
@@ -2805,6 +2846,7 @@ static void roll_tick(unsigned tick) {
                 if (now - t0 > QUIET_NS) {
                     gone_quiet(tick);
                 }
+                wait_banner(t0, now);
             }
             wait_end(w, tick);
         }
@@ -3256,6 +3298,7 @@ void Port_NetBeginTick(unsigned tick) {
             if (now - t0 > QUIET_NS) {
                 gone_quiet(tick);
             }
+            wait_banner(t0, now);
         }
         wait_end(w, tick);
     }
