@@ -30,8 +30,10 @@ def variant(cmd):
     if MAC:
         soft = "-msoft-float" in cmd
         cc = llvm("clang++" if cmd[0] == "g++" else "clang") if soft else ("clang++" if cmd[0] == "g++" else "clang")
-        target = CLANG_TARGET if soft else ["-arch", "arm64", "-mmacosx-version-min=11.0", f"-I{os.environ.get('BT3_SDL3', '/opt/homebrew/opt/sdl3')}/include"]
-        return [cc] + target + [f"-I{os.environ.get('BT3_CURL', '/opt/homebrew/opt/curl')}/include"] + [a for a in cmd[1:] if a not in MAC_DROP] + TAG_TEAM_FLAGS + DEVELOPMENT_FLAGS + (["-fms-extensions"] + MAC_FLAGS if soft else [])
+        target = CLANG_TARGET if soft else ["-arch", "arm64", "-mmacosx-version-min=11.0"]
+        includes = [f"-I{os.environ.get('BT3_SDL3', '/opt/homebrew/opt/sdl3')}/include",
+                    f"-I{os.environ.get('BT3_CURL', '/opt/homebrew/opt/curl')}/include"]
+        return [cc] + target + includes + [a for a in cmd[1:] if a not in MAC_DROP] + TAG_TEAM_FLAGS + DEVELOPMENT_FLAGS + (["-fms-extensions"] + MAC_FLAGS if soft else [])
     if BITS64:
         cmd = ["-m64" if a == "-m32" else a for a in cmd if a != "-malign-double"]
     if WIN:
@@ -43,7 +45,7 @@ def variant(cmd):
         return cmd + TAG_TEAM_FLAGS + DEVELOPMENT_FLAGS
     extra = ["-fms-extensions"] if BITS64 else []
     if WIN:  # GCC's structure layout, not Microsoft's bit-field rules: the game's structures are the PS2's
-        extra += ["-mno-ms-bitfields", "-D__CRT__NO_INLINE"]  # (no inline maths of the headers: they use long double) + ([f"-I{sdl3() / 'include'}"] if sdl3() else [])
+        extra += ["-mno-ms-bitfields", "-D__CRT__NO_INLINE"] + inc  # no inline maths from MinGW headers
     return ["clang"] + CLANG_TARGET + cmd[1:] + ["-mno-x87", "-Wno-error=return-mismatch"] + extra + TAG_TEAM_FLAGS + DEVELOPMENT_FLAGS
 
 def run(cmd, **kw):
@@ -280,7 +282,7 @@ def main():
         if f.parent == imgui and o.exists() and o.stat().st_mtime > f.stat().st_mtime:
             objs.append(str(o))
             continue
-        r = run(["g++", "-m32", "-std=c++17", "-c", "-O2", "-g", "-fno-pic", "-msse2", "-mfpmath=sse", "-fno-exceptions",
+        r = run(["g++", "-m32", "-std=c++17", "-c", "-O2", "-g", "-fno-pic", "-msse2", "-mfpmath=sse", "-fexceptions" if f.name == "zw_workshop_cloud.cpp" else "-fno-exceptions",
                             "-fno-rtti", "-w", "-DIMGUI_ENABLE_TEST_ENGINE", "-Iport/include", f"-I{imgui}", f"-I{ROOT / 'port/src/gs'}", f"-I{gen}", str(f), "-o", str(o)], cwd=ROOT,
                            capture_output=True, text=True)
         if r.returncode:

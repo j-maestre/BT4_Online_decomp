@@ -7,6 +7,30 @@ extern int Port_GameProfilePortuguese(void);
 static int sRaw;
 void PortOnline_Raw(int on){if(on)sRaw++;else if(sRaw)sRaw--;}
 static const char *const kRankedText[][3]={
+{"Elo rating","Puntuación Elo","Pontuação Elo"},
+{"Matchmaking","Emparejamiento","Pareamento"},
+{"Fighter mastery","Maestría por luchador","Maestria por lutador"},
+{"When both players pick a fighter before searching, the match uses Elo. Beating a higher-rated rival earns more points. At equal ratings, a win is normally worth 16.",
+ "Cuando ambos eligen luchador antes de buscar, la partida usa Elo. Ganar a un rival con mayor Elo da más puntos. Con el mismo Elo, una victoria suele dar 16.",
+ "Quando ambos escolhem o lutador antes da busca, a partida usa Elo. Vencer um adversário com Elo maior rende mais pontos. Com Elos iguais, a vitória normalmente vale 16."},
+{"The queue looks for an opponent close to your rating. You can change the rating and region filters. Your search expands after 90 seconds.",
+ "La cola busca un rival con Elo parecido. Puedes cambiar los filtros de puntuación y región. Tu búsqueda se amplía tras 90 segundos.",
+ "A fila procura um adversário com Elo próximo. Você pode ajustar os filtros de pontuação e região. Sua busca se amplia após 90 segundos."},
+{"Choose a fighter and search for an opponent. After you are matched, choose the arena and music.",
+ "Elige luchador y busca rival. Al encontrar partida, elige el escenario y la música.",
+ "Escolha seu lutador e procure um adversário. Ao encontrar uma partida, escolha a arena e a música."},
+{"Every fighter has a mastery rating. Wins raise it and losses lower it. All forms share the base fighter's mastery.",
+ "Cada luchador tiene su propia maestría. Sube al ganar y baja al perder. Las transformaciones comparten la maestría del luchador base.",
+ "Cada lutador tem sua própria maestria. Ela sobe com vitórias e cai com derrotas. As transformações compartilham a maestria do lutador base."},
+{"A confirmed quit costs up to 100 points and awards the win to your rival. An unclear disconnect carries no quit penalty.",
+ "Un abandono confirmado cuesta hasta 100 puntos y da la victoria al rival. Si no se puede identificar quién se desconectó, no hay sanción por abandono.",
+ "Um abandono confirmado custa até 100 pontos e dá a vitória ao adversário. Se a origem da desconexão for incerta, não há punição por abandono."},
+{"Leaving a match can award the win to your rival. An unclear disconnect carries no quit penalty.",
+ "Salir de una partida puede darle la victoria al rival. Si no se puede identificar quién se desconectó, no hay sanción por abandono.",
+ "Sair de uma partida pode dar a vitória ao adversário. Se a origem da desconexão for incerta, não há punição por abandono."},
+{"The season resets on the 1st at 00:00 Argentina time (UTC-3).",
+ "La temporada se reinicia el día 1 a las 00:00, hora de Argentina (UTC-3).",
+ "A temporada reinicia no dia 1 às 00h, no horário da Argentina (UTC-3)."},
 {"Wins earn +13, +15, +17... A normal defeat ends your streak and costs 1 to 32 points based on both ratings, with no percentage penalty. Confirmed abandonment costs 100 points, down to zero. Your opponent receives the normal win reward. Draws keep points and streaks.",
  "Las victorias suman +13, +15, +17... Perder corta la racha y descuenta de 1 a 32 puntos según ambas puntuaciones, sin penalización porcentual. Abandonar cuesta 100 puntos, hasta cero. El rival recibe la recompensa normal de victoria. Empatar conserva puntos y racha.",
  "As vitórias rendem +13, +15, +17... Perder encerra a sequência e custa de 1 a 32 pontos conforme ambas as pontuações, sem penalidade percentual. Abandonar custa 100 pontos, até zero. O adversário recebe a recompensa normal da vitória. Empates mantêm pontos e sequência."},
@@ -50,6 +74,9 @@ static const char *const kRankedText[][3]={
 {"Updates every 10 minutes.","Se actualiza cada 10 minutos.","Atualiza a cada 10 minutos."},
 {"Argentina time (UTC-3)","Hora de Argentina (UTC-3)","Horário da Argentina (UTC-3)"},
 {"PLAYER CARD","PERFIL DEL JUGADOR","PERFIL DO JOGADOR"},
+{"Ranked record","Historial de Clasificatorias","Histórico de ranqueadas"},
+{"Ranked wins","Victorias","Vitórias"},
+{"Ranked losses","Derrotas","Derrotas"},
 {"Name","Nombre","Nome"},
 {"Battle","Combate","Batalha"},
 {"One on One","Uno contra uno","Um contra um"},
@@ -76,6 +103,9 @@ static const char *const kRankedText[][3]={
 {"Pending","Pendiente","Pendente"},
 {"No Champion","Sin campe\xf3n","Sem campe\xe3o"},
 {"Ready Confirmed","Listo confirmado","Pronto confirmado"},
+{"Ready","Listo","Pronto"},
+{"Starting with the original roster.","Iniciando con el plantel original.","Iniciando com o elenco original."},
+{"Could not start the match. Check both player places and try again.","No se pudo iniciar. Revisa los dos puestos de jugador y vuelve a intentarlo.","Não foi possível iniciar. Confira as duas vagas de jogador e tente de novo."},
 {"Confirm Ready for your next match.","Marca Listo para tu pr\xf3ximo combate.","Marque Pronto para sua pr\xf3xima luta."},
 {"Confirm Ready within %d s","Confirma que est\xe1s listo en %d s","Confirme que est\xe1 pronto em %d s"},
 {"QUALIFIED","CLASIFICADO","CLASSIFICADO"},
@@ -114,6 +144,22 @@ static const char *const kRankedText[][3]={
  "O serviço verifica os resultados. Repetir um relato não concede pontos novamente. Estas regras seguem a configuração ativa do servidor; instalar uma atualização não reinicia pontos nem inicia uma temporada por conta própria."}
 };
 static const char *const kText[][3]={
+    {"BT4 Online account","Cuenta de BT4 Online","Conta do BT4 Online"},
+    {"Name","Nombre","Nome"},
+    {"Password","Contraseña","Senha"},
+    {"Type your password","Escribe tu contraseña","Digite sua senha"},
+    {"Use at least 8 characters.","Usa al menos 8 caracteres.","Use pelo menos 8 caracteres."},
+    {"Sign in","Iniciar sesión","Entrar"},
+    {"Create or protect account","Crear o proteger cuenta","Criar ou proteger conta"},
+    {"Play as guest","Jugar como invitado","Jogar como convidado"},
+    {"Forgot your account?","¿Olvidaste tu cuenta?","Esqueceu sua conta?"},
+    {"Contacting the Online server...","Conectando con el servidor online...","Conectando ao servidor online..."},
+    {"Checking your saved account...","Comprobando tu cuenta guardada...","Verificando sua conta salva..."},
+    {"This name is already registered.","Este nombre ya está registrado.","Este nome já está cadastrado."},
+    {"Use the name already registered to this account.","Usa el nombre registrado en esta cuenta.","Use o nome cadastrado nesta conta."},
+    {"This account already has a password.","Esta cuenta ya tiene contraseña.","Esta conta já tem senha."},
+    {"Account sign-in is unavailable.","El inicio de sesión no está disponible.","O login não está disponível."},
+    {"Check the name and password and try again.","Revisa el nombre y la contraseña e inténtalo de nuevo.","Confira o nome e a senha e tente de novo."},
 {"Training Settings","Ajustes de entrenamiento"},
 {"Resources","Recursos"},
 {"Health","Vida"},
@@ -886,6 +932,17 @@ static const char *const kTagDevText[][3]={
     {"Waiting for ally","Esperando al aliado","Aguardando aliado"},
     {"Rush relay","Relevo","Revezamento"},
     {"Combined finish","Remate conjunto","Finalização conjunta"},
+    {"Bronze","Bronce","Bronze"},
+    {"Silver","Plata","Prata"},
+    {"Gold","Oro","Ouro"},
+    {"Diamond","Diamante","Diamante"},
+    {"Kacchin Steel","Acero Kacchin","Aço Kacchin"},
+    {"Mastery","Maestría","Maestria"},
+    {"Fighter rankings","Clasificación por luchador","Classificação por lutador"},
+    {"Choose your Ranked fighter","Elige tu luchador para Ranked","Escolha seu lutador para a ranqueada"},
+    {"Forms share mastery with their base fighter.","Las formas comparten la maestría del luchador base.","As formas compartilham a maestria do lutador base."},
+    {"Confirm to look for an opponent.","Confirma para buscar rival.","Confirme para buscar um adversário."},
+    {"%d wins / %d losses","%d victorias / %d derrotas","%d vitórias / %d derrotas"},
     {"No compatible beam","Ondas incompatibles","Ondas incompatíveis"},
     {"Not enough Ki","Ki insuficiente","Ki insuficiente"},
     {"Accept fusion","Aceptar fusión","Aceitar fusão"},
@@ -1036,6 +1093,52 @@ static const char *const kPracticeAndRoomsText[][3]={
     {"Pick four fighters and a stage to try these mechanics against the CPU.","Elige cuatro luchadores y un escenario para probar estas mec\u00e1nicas contra la CPU.","Escolha quatro lutadores e um cen\u00e1rio para testar essas mec\u00e2nicas contra a CPU."},
 };
 
+static const char *const kOnlineRulesText[][3]={
+    {"Online Rules","Reglas Online","Regras Online"},
+    {"Mute player","Mutear jugador","Silenciar jogador"},
+    {"Unmute player","Desmutear jugador","Reativar som do jogador"},
+    {"Player muted.","Jugador muteado.","Jogador silenciado."},
+    {"Player unmuted.","Jugador desmuteado.","Som do jogador reativado."},
+    {"Ranked match cancelled because the game could not maintain 60 FPS.","La partida clasificatoria se canceló porque el juego no pudo mantener 60 FPS.","A partida ranqueada foi cancelada porque o jogo não conseguiu manter 60 FPS."},
+    {"The Ranked rematch is no longer available.","La revancha de Clasificatorias ya no está disponible.","A revanche ranqueada não está mais disponível."},
+    {"ONLINE GAME RULES","REGLAS DEL JUEGO ONLINE","REGRAS DO JOGO ONLINE"},
+    {"No cheating.","Prohibido hacer trampas.","Proibido trapacear."},
+    {"Mods, trainers, hex editing, macros or modified saves in online play result in a permanent ban from online services.","Usar mods, trainers, edición hexadecimal, macros o partidas guardadas modificadas en partidas online conlleva un baneo permanente de los servicios online.","Usar mods, trainers, edição hexadecimal, macros ou saves modificados nas partidas online resulta em banimento permanente dos serviços online."},
+    {"No bug abuse.","Prohibido abusar de errores.","Proibido abusar de erros."},
+    {"Exploiting glitches for advantage is treated as cheating. Report bugs so they can be fixed.","Aprovechar errores para obtener ventaja se considera trampa. Repórtalos para que puedan corregirse.","Explorar falhas para obter vantagem é considerado trapaça. Denuncie os erros para que possam ser corrigidos."},
+    {"No connection manipulation.","Prohibido manipular la conexión.","Proibido manipular a conexão."},
+    {"Lag switching is prohibited and intentional disconnects count as losses.","Provocar lag intencionalmente está prohibido. Las desconexiones intencionales cuentan como derrotas.","É proibido provocar lag de propósito. Desconexões intencionais contam como derrotas."},
+    {"Fair play.","Juego limpio.","Jogo limpo."},
+    {"Win-trading, boosting and rank manipulation are prohibited.","Está prohibido pactar victorias, subir de rango con ayuda acordada o manipular la clasificación.","É proibido combinar vitórias, fazer boosting ou manipular a classificação."},
+    {"Respect opponents.","Respeta a tus oponentes.","Respeite seus adversários."},
+    {"Harassment through emotes, taunts or messages is handled under the same standards as the server.","El acoso mediante emotes, provocaciones o mensajes se sanciona según las mismas normas del servidor de Discord.","Assédio por emotes, provocações ou mensagens segue as mesmas regras do servidor do Discord."},
+    {"Appropriate identity.","Usa un nombre apropiado.","Use um nome apropriado."},
+    {"Player names must not contain offensive content or impersonate staff or other players.","Los nombres no pueden contener material ofensivo ni suplantar a moderadores u otros jugadores.","Nomes não podem conter conteúdo ofensivo nem se passar pela equipe ou por outros jogadores."},
+    {"One account per player.","Una cuenta por jugador.","Uma conta por jogador."},
+    {"Alternate accounts used for evasion or matchmaking abuse are prohibited.","Se prohíbe usar cuentas alternativas para evadir sanciones o abusar del matchmaking.","É proibido usar contas alternativas para burlar sanções ou abusar do pareamento."},
+    {"Enforcement.","Sanciones.","Sanções."},
+    {"Violations can result in a warning, mute, kick, suspension or ban, depending on severity. Cheating always results in a permanent ban.","Según la gravedad, una infracción puede resultar en advertencia, silencio, expulsión, suspensión o baneo. Hacer trampas siempre resulta en baneo permanente.","Dependendo da gravidade, uma infração pode resultar em aviso, silenciamento, expulsão, suspensão ou banimento. Trapaça sempre resulta em banimento permanente."},
+    {"Reports and questions: open a ticket or contact a staff member.","Para consultas o reportes, abre un ticket o contacta a un miembro del equipo.","Para dúvidas ou denúncias, abra um ticket ou contate um membro da equipe."},
+    {"Online access blocked","Acceso online bloqueado","Acesso online bloqueado"},
+    {"You have been banned for:","Has sido baneado por:","Você foi banido por:"},
+    {"You have been banned from the server.","Has sido baneado del servidor.","Voc\u00ea foi banido do servidor."},
+    {"You are muted.","Est\u00e1s silenciado.","Voc\u00ea est\u00e1 silenciado."},
+    {"Chat muted until %s.","Est\u00e1s silenciado hasta %s.","Voc\u00ea est\u00e1 silenciado at\u00e9 %s."},
+    {"No reason was recorded.","No se registró un motivo.","Nenhum motivo foi registrado."},
+    {"If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord.","Si crees que fue una medida injusta, por favor dirígete al Discord oficial de DBZ BT4 Decomp.","Se você acredita que a medida foi injusta, entre em contato pelo Discord oficial do DBZ BT4 Decomp."},
+    {"Go to Discord","Ir al Discord","Ir ao Discord"},
+    {"Exit Online","Salir","Sair"},
+    {"Rating filter","Filtro de puntos","Filtro de pontuação"},
+    {"Similar points","Puntos similares","Pontuação similar"},
+    {"Higher points","Puntos más altos","Pontuação mais alta"},
+    {"No limit","Sin límite","Sem limite"},
+    {"Connection filter","Filtro de conexión","Filtro de conexão"},
+    {"My region","Mi región","Minha região"},
+    {"All regions","Todas las regiones","Todas as regiões"},
+    {"Search filters expand after 90 seconds.","Los filtros se amplían después de 90 segundos.","Os filtros são ampliados depois de 90 segundos."},
+    {"Points depend on both ratings. The top 10 gains at least 10 points per win. From 20 wins in a row, wins award double points.","Los puntos dependen de ambas puntuaciones. El top 10 gana al menos 10 puntos por victoria. A partir de 20 victorias seguidas, las victorias dan el doble de puntos.","Os pontos dependem das duas pontuações. O top 10 ganha ao menos 10 pontos por vitória. A partir de 20 vitórias seguidas, as vitórias rendem pontos em dobro."}
+};
+
 const char *PortOnline_Text(const char *text){
     unsigned i;int english=Port_GameProfileEnglish(),portuguese=Port_GameProfilePortuguese();
     /* Isolated render checks can exercise both UI catalogs with one test disc.
@@ -1045,6 +1148,8 @@ const char *PortOnline_Text(const char *text){
         portuguese=!strcmp(getenv("BT4_UI_LANGUAGE_TEST"),"pt");
     }
     if(!text||sRaw||english)return text;
+    for(i=0;i<sizeof(kOnlineRulesText)/sizeof(kOnlineRulesText[0]);i++)
+        if(!strcmp(text,kOnlineRulesText[i][0]))return kOnlineRulesText[i][portuguese?2:1];
     for(i=0;i<sizeof(kPracticeAndRoomsText)/sizeof(kPracticeAndRoomsText[0]);i++)
         if(!strcmp(text,kPracticeAndRoomsText[i][0]))return kPracticeAndRoomsText[i][portuguese?2:1];
     for(i=0;i<sizeof(kRankedText)/sizeof(kRankedText[0]);i++)

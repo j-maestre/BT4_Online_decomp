@@ -131,11 +131,29 @@ static void PortMainMenu_CoopLabel(void *arg,OnlineLabelProp *p){ /* "Historia c
     Ps_Sprite(arg?TBO_MAIN_COOP_ON:TBO_MAIN_COOP_OFF,Ps_Left()+x,y,Ps_Left()+x+512*sx*.9f,y+32*sy,0,0,1,1,PortMainMenu_LabelTint(p),alpha);
 }
 
+static void PortMainMenu_ZwLabel(void *arg, OnlineLabelProp *p) {
+    extern s32 PortTbo_TextId(const char *text, s32 kind);
+    extern s32 PortTbo_TextInfo(s32 id, s32 what);
+    s32 id = PortTbo_TextId("Z Warriors", 2);
+    s32 alpha = (s32)(p->mul[3] * 128) + p->add[3];
+    f32 sx=p->m[0], sy=p->m[4], x=p->m[2], y=p->m[5];
+    if (id < 0) return;
+    if (p->flags & 16) { sx *= p->scaleX; sy *= p->scaleY; }
+    if (p->flags & 2) { x += p->x; y += p->y; }
+    if (p->flags & 8) alpha = (s32)(alpha * p->alpha);
+    Ps_PageSet();
+    Ps_SetShift(0);
+    Ps_Sprite(id, Ps_Left()+x, y, Ps_Left()+x+sx*26.0f*PortTbo_TextInfo(id, 1)/1000.0f, y+32*sy,
+              0, 0, 1, 1, arg ? PS_PLAIN : Ps_Rgba(0x63,0x63,0x63,0), alpha);
+}
+
+#define MAINMENU_ZW 12
+s32 gPortDuelRole;
 #define MAINMENU_TBO 11
-#define MAINMENU_ADVTRAIN 12
-#define MAINMENU_COOP 13 /* "Historia cooperativa" (menu/port_coop.c), after the story mode; its icon is the story's */
+#define MAINMENU_ADVTRAIN 13
+#define MAINMENU_COOP 14 /* "Historia cooperativa" (menu/port_coop.c), after the story mode; its icon is the story's */
 #define MAINMENU_TAG 4
-#define MM_ICON(item) ((item) == MAINMENU_TBO ? 4 : (item) == MAINMENU_TAG ? 3 : (item) == MAINMENU_ADVTRAIN ? 6 : (item) == MAINMENU_COOP ? 0 : (item)) /* whose icon an item shows */
+#define MM_ICON(item) ((item) == MAINMENU_ZW ? 3 : (item) == MAINMENU_TBO ? 4 : (item) == MAINMENU_TAG ? 3 : (item) == MAINMENU_ADVTRAIN ? 6 : (item) == MAINMENU_COOP ? 0 : (item)) /* whose icon an item shows */
 #define MM_ROW(item) ((item) >= MAINMENU_ADVTRAIN ? MAINMENU_TBO : (item)) /* (their own rows would be past the sheet: not drawn) */
 
 extern void Flash_ClipSetCustomDraw(MFlash *,MFlashRef *,void *,void *);
@@ -585,12 +603,12 @@ void MainMenu_Draw(void) {
             uv.y1 = uv.y0 + 0x20;
             sprintf(name, "mc_menu_plate_%d", i + 1);
             Flash_FindLabel(flash, name, "mc_menu_text_off", &ref);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
             Flash_ClipSetUv(flash, &ref, &uv);
             Flash_ClipSetTex(flash, &ref, MM_ROW(item) / 8);
             if (item >= MAINMENU_ADVTRAIN) Flash_ClipSetCustomDraw(flash,&ref,MM_OWN(item),NULL);
             Flash_FindLabel(flash, name, "mc_menu_text_on", &ref);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
             Flash_ClipSetUv(flash, &ref, &uv);
             Flash_ClipSetTex(flash, &ref, MM_ROW(item) / 8);
             if (item >= MAINMENU_ADVTRAIN) Flash_ClipSetCustomDraw(flash,&ref,MM_OWN(item),(void*)2);
@@ -623,12 +641,12 @@ void MainMenu_Draw(void) {
         uv.y0 = (MM_ROW(item) % 8) * 0x20;
         uv.y1 = uv.y0 + 0x20;
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_menu_text_off", &ref);
-        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
         Flash_ClipSetUv(flash, &ref, &uv);
         Flash_ClipSetTex(flash, &ref, MM_ROW(item) / 8);
         if (item >= MAINMENU_ADVTRAIN) Flash_ClipSetCustomDraw(flash,&ref,MM_OWN(item),NULL);
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_menu_text_on", &ref);
-        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
         Flash_ClipSetUv(flash, &ref, &uv);
         Flash_ClipSetTex(flash, &ref, MM_ROW(item) / 8);
         if (item >= MAINMENU_ADVTRAIN) Flash_ClipSetCustomDraw(flash,&ref,MM_OWN(item),(void*)2);
@@ -768,7 +786,7 @@ void MainMenu_Input(s32 *result) {
         {   /* (test only: BT4_RENDER_TEST + BT4_COOP_AUTOTEST go straight to the online screens once, for the Tag
                Team regressions of BT4_TAG_CREATE_TEST) */
             static s32 autotest;
-            if (!autotest && getenv("BT4_RENDER_TEST") && getenv("BT4_COOP_AUTOTEST") && !(gMainMenu->flags & MAINMENU_LEAVING)) {
+            if (!autotest && getenv("BT4_RENDER_TEST") && (getenv("BT4_COOP_AUTOTEST") || getenv("BT4_COOP_RESULT_TEST")) && !(gMainMenu->flags & MAINMENU_LEAVING)) {
                 autotest = 1;
                 gPortScreen = PORT_SCREEN_TBO;
                 MAINMENU_CHOOSE(MPROG_MODE_PORT_SCREEN);
@@ -883,6 +901,13 @@ void MainMenu_Input(s32 *result) {
             gPortScreen = PORT_SCREEN_ADVTRAIN;
             MAINMENU_CHOOSE(MPROG_MODE_PORT_SCREEN);
             break;
+        case MAINMENU_ZW: {
+            extern s32 gPortDuelRole;
+            gPortDuelRole = 3;
+            MAINMENU_COUNT();
+            MAINMENU_CHOOSE(38);
+            break;
+        }
         case MAINMENU_TBO: /* "Tenkaichi Budokai Online": the port's screen mode runs its screens (menu/port_tbo.c) */
             gPortScreen = PORT_SCREEN_TBO;
             MAINMENU_COUNT();

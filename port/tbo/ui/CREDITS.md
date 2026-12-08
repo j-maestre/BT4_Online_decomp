@@ -1,5 +1,9 @@
 # Tenkaichi Budokai Online interface credits
 
+The Ranked card artwork was supplied by the project maintainer. The in-game
+atlas preserves the animation frames of the supplied Gold, Diamond and
+Kacchin Steel cards.
+
 These assets are stored here in the source tree and in `tbo/ui/` in release
 packages.
 
@@ -11,6 +15,12 @@ packages.
   into `btn_leftright.png`.
 - **Dragon Radar** (`radar.png`): fan art by **chestergreen**. Adapted into a scaled animation sheet for the port.
 
+- **Fukkatsu no F title artwork** (`fukkatsu_*.png`): source illustrations and
+  rocky landscape provided by **NauTaro** for this event. Character images
+  were adapted to transparent backgrounds.
+- **Fukkatsu no F title music** (`tbo/audio/fukkatsu/ost.mp3`): **“F” by Maximum the Hormone**.
+  The title also reuses the project's previous English, Spanish and Japanese Freeza recordings.
+
 After replacing an image with one of a different size, run:
 
 ```sh
@@ -19,3 +29,5 @@ python3 port/tools/tbo_sizes.py
 
 The tool updates `include/menu/tbo_sizes.h`, which the screens use to lay out
 the artwork.
+
+- **Country flags** (`profile_flags.png`): public domain images from [Flagpedia.net](https://flagpedia.net/download/icons), bundled as one texture.

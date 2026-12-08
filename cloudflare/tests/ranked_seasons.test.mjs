@@ -8,15 +8,33 @@ import {rankedRockSeed,RANKED_ROCK_ODDS} from '../ranked_rocks.mjs';
 
 const LAUNCH=Date.parse('2026-11-16T03:00:00Z'),NEXT=Date.parse('2026-12-01T03:00:00Z');
 const plan={id:'launch:2026-11-16',not_before:LAUNCH};
-function fixture(){
+function fixture(event=true){
     const db=new DatabaseSync(':memory:');let now=LAUNCH-1000;
     const sql={exec(q,...args){if(!args.length&&!/^(SELECT|PRAGMA table_info)/i.test(q)){db.exec(q);return [];}return db.prepare(q).all(...args);}};
     const c=new OnlineCore(sql,()=>now);
+    if(event)c.run("INSERT INTO online_meta VALUES('dragon_ball_event','1')");
     function tx(fn){db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}}
     function user(name,rating=0){const u=crypto.randomUUID();c.run('INSERT INTO online_users VALUES(?,?)',u,now);c.command(u,'nickname_set',{name});c.run("INSERT INTO ranked_players VALUES(?,'solo',?,?,0,0)",u,name,rating);return u;}
     function win(u,rating=13,wins=1,losses=0){c.run("UPDATE ranked_players SET rating=? WHERE user_id=?",rating,u);c.run('INSERT OR REPLACE INTO ranked_weekly VALUES(?,?,?,?)',rankedMonthAt(now),u,wins,losses);c.run('INSERT OR REPLACE INTO ranked_streaks VALUES(?,?,?)',u,wins,rating);}
     return {c,db,tx,user,win,now:n=>now=n,launch:()=>tx(()=>launchRanked(c,plan)),command:(u,op,a={})=>tx(()=>c.command(u,op,a))};
 }
+test('retired event keeps ranked and quick matching compatible and stops awards',()=>{
+    const f=fixture(false),a=f.user('Alpha'),b=f.user('Beta');
+    f.now(LAUNCH);f.launch();
+    const args={mode:'duel',wire:'test',content:'abcd',rules:'S',ruleset:'solo'};
+    assert.equal(f.command(a,'ranked_status').ranked_rocks,false);
+    assert.equal(f.command(a,'ranked_queue',{...args,wire:'test:rock1'}).state,'waiting');
+    const ranked=f.command(b,'ranked_queue',args);
+    assert.ok(ranked.generation);
+    assert.equal(ranked.ranked_rock_seed,undefined);
+    assert.equal(f.command(a,'ranked_rock',{match:ranked.generation,event:513}).state,'unavailable');
+    f.command(a,'leave');f.command(b,'leave');
+    assert.equal(f.command(a,'queue',{...args,rock_version:1}).state,'waiting');
+    const quick=f.command(b,'queue',{...args,rock_version:1});
+    assert.ok(quick.generation);
+    assert.equal(quick.quick_rock_seed,undefined);
+    assert.equal(f.command(b,'quick_rock',{match:quick.generation,event:513}).state,'unavailable');
+});
 test('monthly boundary is day one at 00:00 Argentina, including year and leap-year changes',()=>{
     const boundary=Date.parse('2026-12-01T03:00:00Z');
     assert.equal(rankedMonthAt(boundary-1),'2026-11-01');
@@ -264,4 +282,89 @@ test('temporary release access can back up approved tables without exposing sess
     delete env.RELEASE_ADMIN_SECRET;
     assert.equal((await call('ranked-audit','test-release')).status,401);
     assert.equal((await call('ranked-audit','test-admin')).status,200);
+});
+
+test('the release reset archives points and retries without resetting the new season', async () => {
+    const f = fixture(false);
+    const player = f.user('Alpha');
+    f.now(LAUNCH);
+    f.launch();
+    f.win(player, 321, 4, 1);
+    f.c.run('UPDATE ranked_players SET wins=4,losses=1 WHERE user_id=?', player);
+    const coordinator = Object.assign(Object.create(OnlineCoordinator.prototype), {
+        core: f.c, env: {ADMIN_SECRET:'test-admin'},
+        ctx: {storage: {transactionSync: fn => f.tx(fn)}}
+    });
+    const body = {id:'reset:bt4-1.6', not_before:LAUNCH + 1000};
+    const call = token => coordinator.fetch(new Request('https://unit.invalid/v5/admin/ranked-reset', {
+        method:'POST', headers:{Authorization:'Bearer ' + token}, body:JSON.stringify(body)
+    }));
+    assert.equal((await call('wrong')).status, 401);
+    assert.equal((await (await call('test-admin')).json()).error, 'RANKED_RESET_TOO_EARLY');
+    assert.equal(f.command(player,'ranked_status').rating, 321);
+    f.now(body.not_before);
+    const result = await (await call('test-admin')).json();
+    assert.equal(result.state, 'applied');
+    assert.equal(result.scores.total, 0);
+    assert.equal(result.archived.total, 321);
+    const ranked = f.c.one('SELECT rating,wins,losses FROM ranked_players WHERE user_id=?', player);
+    assert.deepEqual({...ranked}, {rating:0, wins:4, losses:1});
+    f.win(player, 15);
+    assert.equal((await (await call('test-admin')).json()).state, 'already_applied');
+    assert.equal(f.command(player,'ranked_status').rating, 15);
+});
+
+test('ranked selects the closer record among eligible players with the same rating', () => {
+    const f = fixture(false);
+    f.now(LAUNCH);
+    f.launch();
+    f.c.run("INSERT INTO online_meta VALUES('ranked_v2','1') ON CONFLICT(key) DO UPDATE SET value='1'");
+    const older = f.user('Older', 1100);
+    const similar = f.user('Similar', 1100);
+    const entrant = f.user('Entrant', 1100);
+    for (const [user, wins, losses] of [[older, 90, 10], [similar, 45, 55], [entrant, 44, 56]]) {
+        f.c.run("UPDATE ranked_players SET wins=?,losses=? WHERE user_id=?", wins, losses, user);
+    }
+    const prefs = {mode:'duel', wire:'bt4-duel-1:result2:noring1', content:'abcd', rules:'S', ruleset:'solo',
+                   ranked_version:2, abandonment_version:2, points_filter:'higher'};
+    assert.equal(f.command(older, 'ranked_queue', prefs).state, 'waiting');
+    assert.equal(f.command(similar, 'ranked_queue', prefs).state, 'waiting');
+    f.c.run("UPDATE ranked_queue_preferences SET points='similar'");
+    const result = f.command(entrant, 'ranked_queue', {...prefs, points_filter:'similar'});
+    assert.ok(result.generation);
+    assert.equal(f.c.member(similar).generation, result.generation);
+    assert.equal(f.c.member(older), undefined);
+});
+
+test('ranked accepts private combat stats only when both fighters report the same values', () => {
+    const f = fixture(false);
+    f.now(LAUNCH);
+    f.launch();
+    const alice = f.user('Alexa');
+    const bob = f.user('Boris');
+    const carol = f.user('Caroline');
+    const args = {mode:'duel', wire:'test', content:'abcd', rules:'S', ruleset:'solo'};
+    const stats = [[60, 6, 11], [24, 1, 8]];
+    f.command(alice, 'ranked_queue', args);
+    const match = f.command(bob, 'ranked_queue', args).generation;
+    const report = {match, outcome:0, digest:'a'.repeat(64), skill:stats};
+    assert.equal(f.command(alice, 'ranked_report', report).state, 'waiting');
+    assert.equal(f.c.one('SELECT COUNT(*) n FROM ranked_skill').n, 0);
+    assert.equal(f.command(bob, 'ranked_report', report).state, 'applied');
+    const a = f.c.one('SELECT samples,counter_rate,combo_avg FROM ranked_skill WHERE user_id=?', alice);
+    assert.equal(a.samples, 1);
+    const exposed = f.command(alice, 'ranked_status');
+    assert.ok(!('counter_rate' in exposed) && !('combo_avg' in exposed));
+    assert.equal(f.command(bob, 'ranked_report', report).state, 'already_applied');
+    assert.equal(f.c.one('SELECT samples FROM ranked_skill WHERE user_id=?', alice).samples, 1);
+    f.command(alice, 'leave');
+    f.command(bob, 'leave');
+    f.command(alice, 'ranked_queue', args);
+    const next = f.command(carol, 'ranked_queue', args).generation;
+    const second = {...report, match:next};
+    assert.ok(next);
+    f.command(alice, 'ranked_report', second);
+    assert.equal(f.command(carol, 'ranked_report', {...second, skill:[[59, 6, 11], stats[1]]}).state, 'applied');
+    assert.equal(f.c.one('SELECT samples FROM ranked_skill WHERE user_id=?', alice).samples, 1);
+    assert.equal(f.c.one('SELECT COUNT(*) n FROM ranked_skill_reports').n, 0);
 });

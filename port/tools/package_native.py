@@ -80,7 +80,7 @@ def main(p,mac=False):
     if out.exists():
         assert out.resolve().is_relative_to((root/'port/build').resolve()) and not out.is_symlink()
         shutil.rmtree(out)
-    p.take_program(exe,out);p.take_lang(out);p.take_translations(out)
+    p.take_program(exe,out);p.take_lang(out);p.take_translations(out);p.take_workshop_config(out)
     shutil.copy2(setup,out/'BT4decomp-setup');shutil.copy2(root/'port/release/BT4_VERSION.txt',out/'BT4_VERSION.txt');shutil.copy2(root/'recomplauncher.json',out/'recomplauncher.json')
     for name in ('lib','licenses','textures','stages','songs','mods'):(out/name).mkdir()
     licenses=out/'licenses'
@@ -93,6 +93,7 @@ def main(p,mac=False):
     (licenses/'curl.txt').write_text('curl license: https://curl.se/docs/copyright.html\n')
     p.take_fonts(out,licenses);p.take_tbo_art(out,licenses)
     p.take_jiren_voice(out)
+    p.take_title_event(out)
     p.take_goku_costumes(out)
     p.take_emote_audio(out)
     p.take_example_mods(out)

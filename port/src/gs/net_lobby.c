@@ -86,6 +86,10 @@
 #include <sys/socket.h>
 #endif
 #include "net_lobby.h"
+#include "net_chat.h"
+#include "zw_sync.h"
+#include "zw_transfer.h"
+#include "zw_modnet.h"
 #include "net_match.h"
 #include "match_supabase.h"
 #include "net_relay.h"
@@ -119,6 +123,7 @@ _Static_assert(MATCH_WATCH_ADDRS >= (LOBBY_SLOTS - 1) * 5, "allow five addresses
 #define HELLO_CLASH_MARK 0x31534c43u
 #define HELLO_TOUR_MARK 0x31525554u
 #define HELLO_TOUR32_MARK 0x32525554u
+#define HELLO_ZW_MARK 0x35575A10u
 #define TOUR LOBBY_TOUR
 #define LEAVES LOBBY_TOUR_LEAVES
 
@@ -142,6 +147,7 @@ typedef struct {
     uint32_t chatSeq;
     int claimed;               /* (room codes: it is known to be one of the members the service told of) */
     int supportsLongBeamClash;
+    int supportsZw, zwHasRoster;
     int supportsExpandedTournament;
     int supportsFullTournament;
     int tokFor;                /* the entrant whose token it was sent + 1 (0 none), */
@@ -212,7 +218,10 @@ static struct {
     char names[LOBBY_SLOTS][NAMEB];
     uint32_t ownerId, myId;
     int battle, time, speed, roll, delay, longBeamClash;
+    int zwBalanceOff;
     int matchTournamentResult;
+    int matchStockFallback;
+    int startPending;
     int mode;                  /* 0 versus, 1 tournament */
     int entrants;              /* a tournament's player places (the Entrants rule, 2..8): places 0..entrants-1 */
     Tour t;
@@ -459,19 +468,24 @@ static void view_update(int force) {
     sView.rollback = sL.roll;
     sView.delay = sL.delay;
     sView.longBeamClash = sL.on==1 ? (sL.phase ? sL.matchLongBeamClash : long_beam_clash()) : sL.longBeamClash;
+    sView.zwBalanceOff = sL.zwBalanceOff;
     SDL_strlcpy(sView.note, sL.note, sizeof(sView.note));
     sView.noteSeq = sL.noteSeq;
     SDL_strlcpy(sView.error, sL.error, sizeof(sView.error));
-    sView.chatCount = sL.chatCount;
+    sView.chatCount = 0;
     for (i = 0; i < sL.chatCount; i++) {
-        SDL_strlcpy(sView.chatName[i], sL.chat[i].name, LOBBY_NAME);
-        SDL_strlcpy(sView.chatText[i], sL.chat[i].text, sizeof(sView.chatText[i]));
+        if(PortChat_PlayerMuted(sL.chat[i].name))continue;
+        int next=sView.chatCount++;
+        SDL_strlcpy(sView.chatName[next], sL.chat[i].name, sizeof(sView.chatName[next]));
+        SDL_strlcpy(sView.chatText[next], sL.chat[i].text, sizeof(sView.chatText[next]));
     }
-    sView.logCount = sL.logCount;
+    sView.logCount = 0;
     sView.logTotal = sL.logTotal;
     for (i = 0; i < sL.logCount; i++) {
-        SDL_strlcpy(sView.logName[i], sL.log[i].name, LOBBY_NAME);
-        SDL_strlcpy(sView.logText[i], sL.log[i].text, sizeof(sView.logText[i]));
+        if(PortChat_PlayerMuted(sL.log[i].name))continue;
+        int next=sView.logCount++;
+        SDL_strlcpy(sView.logName[next], sL.log[i].name, LOBBY_NAME);
+        SDL_strlcpy(sView.logText[next], sL.log[i].text, sizeof(sView.logText[next]));
     }
     sView.mode = sL.mode;
     sView.tour = sL.t.size >= 2 ? sL.t.state : 0;
@@ -872,7 +886,7 @@ static int state_put(uint8_t *p, int k, int wireSlots) {
        them; only a room of updated clients negotiates the adaptive window. */
     put(p, 8, (uint32_t)(sL.roll == 10 ? 4 : sL.roll) | (uint32_t)sL.delay << 8 |
         (uint32_t)(sL.phase ? sL.matchLongBeamClash : long_beam_clash()) << 16 |
-        (uint32_t)(sL.roll == 10) << 17);
+        (uint32_t)(sL.roll == 10) << 17 | (uint32_t)sL.zwBalanceOff << 18);
     put(p, 9, sL.noteSeq);
     for (s = 0; s < LOBBY_CLASSIC_SLOTS; s++) {
         put(p, 10 + s * 2, sL.ids[s]);
@@ -1003,6 +1017,7 @@ static void go_for(int k, int *role, struct sockaddr_in *t, struct sockaddr_in *
     }
 }
 
+#define LOBBY_GO_STOCK (1u << 30)
 static void go_send(int k) {
     uint8_t p[64];
     int role;
@@ -1012,7 +1027,7 @@ static void go_send(int k) {
     put(p, 1, T_L_GO);
     put(p, 2, sL.gen);
     put(p, 3, (uint32_t)role);
-    put(p, 4, match_rules());
+    put(p, 4, match_rules() | (sL.matchStockFallback ? LOBBY_GO_STOCK : 0));
     put(p, 5, (uint32_t)opt_roll());
     put(p, 6, (uint32_t)opt_delay());
     addr_put(p, 7, &t);
@@ -1059,12 +1074,16 @@ static int match_member(int k) {
         (sL.mode ? tournament_watches(k) : member_place(k) >= 2);
 }
 
+#include "zw_bt4_lobby.inc"
+
 static int match_begin(void) {
     int k, role;
     struct sockaddr_in t, alt, kn, kn2;
-    if (sL.phase != 0 || sL.slot[0] < 0 || sL.slot[1] < 0 || NetIo_SessionMode() != 0 || NetIo_SessionStarting()) {
+    if (sL.phase != 0 || sL.slot[0] < 0 || sL.slot[1] < 0 || NetIo_Sock() < 0 ||
+        Match_SocketBusy() || NetIo_SessionMode() != 0 || NetIo_SessionStarting()) {
         return 0;
     }
+    if (!sL.matchStockFallback && !sZwPrepared && !zw_begin()) return 0;
     sL.gen++;
     sL.matchLongBeamClash = long_beam_clash();
     sL.matchTournamentResult = sL.mode && expanded_tournament();
@@ -1073,7 +1092,9 @@ static int match_begin(void) {
     sL.players[1] = sL.slot[1];
     if (sL.mode) tournament_watchers();
     sL.goNs = now_ns();
-    {
+    if (sL.matchStockFallback) {
+        note_set("Starting with the original roster.");
+    } else {
         char text[NOTE];
         SDL_snprintf(text, sizeof(text), "Match %u: %s vs %s", (unsigned)sL.gen, sL.m[sL.slot[0]].name, sL.m[sL.slot[1]].name);
         note_set(text);
@@ -1089,7 +1110,24 @@ static int match_begin(void) {
     state_all();
     go_for(0, &role, &t, &alt, &kn, &kn2);
     NetIo_Go(role, &t, &alt, &kn, &kn2, match_rules(), opt_roll(), opt_delay());
+    if (sZwPrepared) zw_sync_drop(0);
     return 1;
+}
+
+static void match_request(void) {
+    if (sL.startPending) return;
+    sL.matchStockFallback = 0;
+    for (int side = 0; side < 2; ++side) {
+        sZwSeats[side] = sL.slot[side];
+        sZwSeatIds[side] = sL.m[sL.slot[side]].id;
+    }
+    sL.startPending = 1;
+    note_set("Starting the match...");
+}
+
+static void match_if_ready(void) {
+    if (!sL.mode && sL.phase == 0 && sL.slot[0] >= 0 && sL.slot[1] >= 0 &&
+        sL.ready[0] && sL.ready[1]) match_request();
 }
 
 /* The owner's match is over (its session has ended): everyone back to the lobby window. */
@@ -1784,6 +1822,7 @@ static void owner_hello(const uint8_t *pkt, int n, const struct sockaddr_in *fro
     if (why == 0 && (free < 0 || s >= capacity)) {
         why = LNO_FULL;
     }
+    if (why == 0 && (sZwLobby || (sL.phase == 1 && sZwPrepared))) why = LNO_FULL;
     if (why == 0 && sL.phase && sL.matchLongBeamClash &&
         (n < HELLO_BYTES+4 || get(pkt, HELLO_BYTES/4)!=HELLO_CLASH_MARK)) {
         why = LNO_VERSION;
@@ -1803,6 +1842,11 @@ static void owner_hello(const uint8_t *pkt, int n, const struct sockaddr_in *fro
     sL.m[free].addr = *from;
     sL.m[free].nonce = nonce;
     sL.m[free].supportsLongBeamClash = n >= HELLO_BYTES+4 && get(pkt, HELLO_BYTES/4)==HELLO_CLASH_MARK;
+    if (n >= HELLO_BYTES + 16) {
+        uint32_t capability = get(pkt, HELLO_BYTES/4 + 3);
+        sL.m[free].supportsZw = (capability & ~1u) == HELLO_ZW_MARK;
+        sL.m[free].zwHasRoster = sL.m[free].supportsZw && (capability & 1u);
+    }
     sL.m[free].supportsExpandedTournament = extended;
     sL.m[free].supportsFullTournament = full;
     addr_get(pkt, 8, &sL.m[free].self);
@@ -1902,6 +1946,7 @@ static void owner_packet(const uint8_t *pkt, int n, const struct sockaddr_in *fr
                 sL.ready[s] = ready;
             }
             sL.dirty = 1;
+            if (ready && s >= 0 && s < 2) match_if_ready();
         }
     } else if (type == T_L_LEAVE) {
         member_drop(k, "left the lobby", 0);
@@ -1958,8 +2003,8 @@ static void owner_do(int what, int a, int b) {
         if (sL.mode == 1) {
             t_start(); /* (the tournament's next match) */
         } else if (sL.phase == 0 && sL.slot[0] >= 0 && sL.slot[1] >= 0) {
-            match_begin();
-        }
+            match_request();
+        } else note_set("Could not start the match. Check both player places and try again.");
     } else if (what == LOBBY_TOUR_CHOOSE) {
         int m = sL.t.choose, w = m >= 0 && (a == 0 || a == 1) ? t_part(m, a) : -1;
         if (sL.phase == 0 && sL.t.state == 1 && w >= 0 && sL.t.win[m] < 0) {
@@ -2044,6 +2089,8 @@ static void owner_do(int what, int a, int b) {
                 sL.longBeamClash = !sL.longBeamClash;
                 if(sL.longBeamClash&&!long_beam_clash())
                     note_set("Extended clashes need every player and spectator to update.");
+            } else if (a == LOBBY_RULE_ZW_BALANCE && !sL.mode && !sZwLobby) {
+                sL.zwBalanceOff = !sL.zwBalanceOff;
             } else if (a == LOBBY_RULE_SPEED) {
                 static const int kSpeeds[] = {100, 105, 110, 114, 120, 125, 130, 140, 150};
                 int i, n = (int)(sizeof(kSpeeds) / sizeof(kSpeeds[0]));
@@ -2067,6 +2114,7 @@ static void owner_do(int what, int a, int b) {
         else {
             sL.m[0].ready = a != 0;
             table_make();
+            if (a) match_if_ready();
         }
     }
 }
@@ -2178,7 +2226,7 @@ static void tok_load(void) {
 }
 
 static void hello_send(const struct sockaddr_in *to) {
-    uint8_t p[HELLO_BYTES+12];
+    uint8_t p[HELLO_BYTES+16];
     unsigned long long fp = 0;
     struct sockaddr_in self;
     char text[64], *colon;
@@ -2216,6 +2264,7 @@ static void hello_send(const struct sockaddr_in *to) {
     put(p, HELLO_BYTES/4, HELLO_CLASH_MARK);
     put(p, HELLO_BYTES/4 + 1, HELLO_TOUR_MARK);
     put(p, HELLO_BYTES/4 + 2, HELLO_TOUR32_MARK);
+    { extern int Port_WarriorCount(void); put(p, HELLO_BYTES/4 + 3, HELLO_ZW_MARK | (Port_WarriorCount() > 0)); }
     send_to(p, (int)sizeof(p), to);
 }
 
@@ -2334,6 +2383,7 @@ static void member_packet(const uint8_t *pkt, int n, const struct sockaddr_in *f
         sL.roll = (o & (1u << 17)) ? 10 : (int)(o & 0xFF);
         sL.delay = (int)(o >> 8 & 0xFF);
         sL.longBeamClash = (int)(o >> 16 & 1);
+        sL.zwBalanceOff = (int)(o >> 18 & 1);
         changed |= state_seats_get(pkt, n);
         if (noteSeq != sL.noteSeq) {
             sL.noteSeq = noteSeq;
@@ -2387,6 +2437,9 @@ static void member_packet(const uint8_t *pkt, int n, const struct sockaddr_in *f
             sL.leaving || role < 1 || role > 3 || (role == 3 && gen == sL.goGen)) {
             return;
         }
+        const uint32_t rules = get(pkt, 4);
+        if (rules & LOBBY_GO_STOCK) zw_sync_drop(1);
+        else if (sZwPrepared) zw_sync_drop(0);
         addr_get(pkt, 7, &t);
         addr_get(pkt, 9, &alt);
         addr_get(pkt, 11, &kn);
@@ -2400,7 +2453,7 @@ static void member_packet(const uint8_t *pkt, int n, const struct sockaddr_in *f
         sL.goGen = gen;
         sL.inGen = gen;
         fprintf(stderr, "bt3: lobby: match %u: %s\n", (unsigned)gen, role == 1 ? "hosting it (player 1)" : role == 2 ? "joining it (player 2)" : "watching it");
-        NetIo_Go(role, &t, &alt, &kn, &kn2, get(pkt, 4), (int)get(pkt, 5), (int)get(pkt, 6));
+        NetIo_Go(role, &t, &alt, &kn, &kn2, rules & ~LOBBY_GO_STOCK, (int)get(pkt, 5), (int)get(pkt, 6));
         alive_send();
     } else if (type == T_L_BACK && n >= 12 + NOTE) {
         uint32_t gen = get(pkt, 2);
@@ -2478,6 +2531,7 @@ static void member_say(const char *text) {
 /* ---- both ---- */
 
 static void lobby_off(void) {
+    if (sZwLobby || sZwPrepared) zw_sync_drop(1);
     int was = sL.on;
     sL.on = 0;
     sL.state = sL.error[0] != '\0' ? 3 : 0;
@@ -2491,6 +2545,7 @@ static void lobby_off(void) {
 }
 
 void Lobby_Packet(const uint8_t *pkt, int n, const struct sockaddr_in *from, uint32_t type) {
+    if (zw_packet(pkt, n, from, type)) return;
     if (sL.on == 1) {
         owner_packet(pkt, n, from, type);
     } else if (sL.on == 2) {
@@ -3291,7 +3346,7 @@ void Lobby_Pump(void) {
             if (magic != MAGIC) {
                 continue;
             }
-            if (type >= T_LOBBY_FIRST && type <= T_LOBBY_LAST) {
+            if ((type >= T_LOBBY_FIRST && type <= T_LOBBY_LAST) || (type >= ZWT_FIRST && type <= ZWS_LAST)) {
                 Lobby_Packet(pkt, n, &from, type);
             } else if (type == T_PUNCH && n == 8 && sL.on == 2 && sL.state == 1 && !sL.probe) {
                 uint64_t now = now_ns();
@@ -3313,6 +3368,16 @@ void Lobby_Pump(void) {
         }
     }
     timers();
+    zw_tick();
+    if (sL.on == 1 && sL.startPending) {
+        if (!zw_same_players()) {
+            sL.startPending = 0;
+            note_set("The player places changed. Start the match again.");
+        } else if (match_begin()) {
+            sL.startPending = 0;
+        }
+    }
+    if (sZwPrepared && !sZwLobby && sL.phase == 0 && !NetIo_SessionMode() && !NetIo_SessionStarting()) zw_sync_drop(1);
 }
 
 void Lobby_SessionLeaving(void) {

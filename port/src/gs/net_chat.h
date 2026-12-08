@@ -24,11 +24,17 @@ int PortChat_Enabled(void);         /* setting "chat" (on by default) */
 void PortChat_EnabledSet(int on);
 int PortChat_Muted(void);           /* the other player's lines are not kept (until the program ends) */
 void PortChat_MutedSet(int on);
+int PortChat_PlayerMuted(const char *name);
+int PortChat_PlayerMute(const char *name,int on);
 void PortChat_Reset(void);          /* clears all lines, outbox, and sequence tracking for a new session */
 
 /* The connection (game thread, net.c). */
 int PortChat_Outgoing(uint32_t nowMs, uint32_t *seq, char *text); /* a line due to be sent now: its length, -1 = none */
 void PortChat_Heard(uint32_t seq, const char *text, int len);     /* a line of the other player came in */
+
+void Port_MatchChatLog(const char *local, const char *rival, const char *line);
+void Port_MatchChatCheck(const char *player);
+int64_t Bt4MatchChat_MuteUntil(const char *player);
 
 #ifdef __cplusplus
 }

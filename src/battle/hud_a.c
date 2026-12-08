@@ -206,6 +206,8 @@ void HudNode_Draw(HudNode *node, s32 mirror) {
         return;
     }
 #ifdef PORT
+    extern s32 Port_PhotoHudHidden(void);
+    if (Port_PhotoHudHidden()) return;
     if (node == gHud->timer) {
         Port_GsMarker(PORT_2D_CENTER);
     }
@@ -837,7 +839,7 @@ void Hud_Draw(void) {
         HudPlaceDraw(HUD_PLACE_SPARRING, PortTbo_SparSign());
     }
 #endif
-    {
+    if (TagBattle_Active()) {
         extern void TagBattle_DrawRoster(void);
         TagBattle_DrawRoster();
     }

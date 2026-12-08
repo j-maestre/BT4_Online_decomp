@@ -1,8 +1,15 @@
 #include "common.h"
 #ifdef PORT
+extern void Ps_SelectionOwner36(s32,s32,s32,const char*,f32,f32);
+extern s32 Port_NetSession(void);
+extern const char *Port_NetName(s32);
+#endif
+#ifdef PORT
 #include <stdio.h>
 #include <stdlib.h>
 static s32 sTagSelectActive,sTagFacesHidden;
+static s32 sTeamHp35;
+extern s32 PortHealth35_Editor(s32,s32,s32,s32);
 static void TeamSel_TagDrawFilter(void);
 #endif
 #include "menu/menu_e.h"
@@ -60,6 +67,7 @@ extern void Bt4Costume_AttachCaption(MFlash *flash, MFlashRef *ref, s32 chara, s
 extern void TextBox_Init(MTextBox *box, void *text, u32 preset);
 extern void TextBox_SetUnk80(MTextBox *box, s32 value);
 extern void TextBox_AttachLine(MFlash *flash, MFlashRef *ref, s32 x, s32 y, s32 line, MTextBox *box);
+extern void TextBox_AttachString(MFlash *flash, MFlashRef *ref, s32 x, s32 y, u16 *text, MTextBox *box);
 extern void Flash_ClipSetOffset(MFlash *flash, MFlashRef *ref, s32 x, s32 y);
 extern void Num_Draw(MFlash *flash, char *fmt, s32 first, s32 count, s32 value, s32 w, s32 h, s32 mode);
 extern s32 ChrGrid_IsSelectable(TsCell *cells, s32 index);
@@ -88,6 +96,11 @@ extern void ItemPanel_Draw(s32 side);
 extern void ItemHelp_Init(void *data);
 extern void ItemHelp_Term(void);
 extern void ItemHelp_Draw(s32 arg);
+
+#ifdef PORT
+#include <stdio.h>
+#include "port_zw_team.inc"
+#endif
 
 /* DP battle: adds up the cost of a side's members; with skipCur the member being chosen is left out. */
 void TeamSel_SumCost(s32 side, s32 skipCur) {
@@ -124,6 +137,13 @@ s32 TeamSel_IsCharaFree(s32 side, s32 chara) {
 #endif
     for (i = 0; i < gTeamSel->side[side]->memberCount; i++) {
         if (i != gTeamSel->side[side]->cur) {
+            #ifdef PORT
+            s32 code=sTeamSkin[side], other=gTeamSel->side[side]->member[i].color;
+            if(code>=8 || other>=8) {
+                if(code>=8 && other>=8 && (code-8)/4==(other-8)/4)ok=0;
+                continue;
+            }
+#endif
             if (ChrTbl_IsRelated(chara, gTeamSel->side[side]->member[i].chara)) {
                 ok = 0;
             }
@@ -204,12 +224,22 @@ void TeamSel_SetChips(s32 side) {
     for (i = 0; i < 7; i++) {
         s32 id = gTeamSel->cells[side][gTeamSel->side[side]->member[gTeamSel->side[side]->cur].row * 7 + i].id;
         MTexRes *res;
+#ifdef PORT
+        s32 at=PortZw_GridAt(side,gTeamSel->side[side]->member[gTeamSel->side[side]->cur].row*7+i);
+#endif
 
         gTeamSel->side[side]->chip[1][i] = gTeamSel->side[side]->chip[0][i];
         gTeamSel->side[side]->chip[0][i] = id;
         res = (MTexRes *)MPACK_AT(gTeamSel->chipPack, id + 1);
         gTeamSel->sideTex[side][18 + i] = gTeamSel->sideTex[side][slot[i]];
         gTeamSel->sideTex[side][slot[i]] = res->tex;
+#ifdef PORT
+        if (at >= 0) {
+            u8 *portrait = PortZw_ChipTex(sZwSkin[at]);
+            gTeamSel->sideTex[side][slot[i]] = portrait != NULL ? portrait :
+                ((MTexRes *)MPACK_AT(gTeamSel->chipPack, TS_CUSTOM + 1))->tex;
+        }
+#endif
     }
 }
 
@@ -298,6 +328,12 @@ void TeamSel_SetTeamTex(s32 side) {
             res = (MTexRes *)MPACK_AT(gTeamSel->chipPack, id + 1);
 
             gTeamSel->teamTex[side][slot[i]] = res->tex;
+#ifdef PORT
+            if(gTeamSel->side[side]->member[i].color>=8) {
+                u8 *photo=PortZw_ChipTex((gTeamSel->side[side]->member[i].color-8)/4);
+                if(photo)gTeamSel->teamTex[side][slot[i]]=photo;
+            }
+#endif
             if (gTeamSel->battleType == 2) {
                 gTeamSel->side[side]->cost += ChrTbl_GetCost(id);
             }
@@ -334,7 +370,12 @@ void TeamSel_UpdateFaceLoad(void) {
                 gTeamSel->faceState = TEAMSEL_LOAD_IDLE;
             }
         } else {
-            File_Request(gTeamSel->side[gTeamSel->faceSide]->chara + TS_FACE_FILE,
+            File_Request(
+#ifdef PORT
+                         Port_SkinFile(gTeamSel->side[gTeamSel->faceSide]->chara,PortZw_TeamCode(gTeamSel->faceSide),10,0),
+#else
+                         gTeamSel->side[gTeamSel->faceSide]->chara + TS_FACE_FILE,
+#endif
                          gTeamSel->faceFile[gTeamSel->faceSide], 0x16800);
             gTeamSel->faceState = TEAMSEL_LOAD_READ;
         }
@@ -380,6 +421,13 @@ void TeamSel_UpdateFaceLoad(void) {
 
 /* A side's character changed: hide its portrait, or abort its load in progress, and ask for the new one. */
 void TeamSel_RequestFace(s32 side) {
+#ifdef PORT
+    if (gTeamSel->side[side]->state==TEAMSEL_ST_GRID) {
+        s32 at=PortZw_GridPick(side);
+        sTeamSkin[side]=at>=0?PORT_SKIN_CODE(sZwSkin[at],0):0;
+        sZwSel[side]=-1;
+    }
+#endif
     if (gTeamSel->side[side]->flags & TEAMSEL_SIDE_FACE_READY) {
         gTeamSel->side[side]->flags ^= TEAMSEL_SIDE_FACE_READY;
     } else if (gTeamSel->faceSide == side) {
@@ -532,15 +580,36 @@ void TeamSel_ClipGoto(s32 flash, s32 side, s32 kind, char *label) {
     Res_RelocateOffsets(&res, res, res)
 
 /* Loads and unpacks the screen (section `section` of archive 5), builds the grids and restores the last choices. */
+#ifdef PORT
+static void TeamSel_InitRoster(s32 section, s32 stockRoster) {
+#else
 void TeamSel_Init(s32 section) {
+#endif
     MTexRes *res = NULL;
     s32 i;
     s32 j;
 
+#ifdef PORT
+    if (!stockRoster) {
+        extern int Port_NetPrepareWarriors(void);
+        if (!Port_NetPrepareWarriors()) return;
+    }
+    if (gMenuArc5 == NULL) return;
+#endif
     gTeamSel = Heap_Alloc(sizeof(TeamSel), 0x20, 0, 2);
+#ifdef PORT
+    if (gTeamSel == NULL) return;
+#endif
     memset(gTeamSel, 0, sizeof(TeamSel));
     gTeamSel->pack = (u32 *)MPACK_AT(gMenuArc5, section);
     gTeamSel->res = Sprite_Unpack(gTeamSel->pack, NULL, NULL);
+#ifdef PORT
+    if (gTeamSel->res == NULL) {
+        Heap_Free(gTeamSel);
+        gTeamSel = NULL;
+        return;
+    }
+#endif
     TS_RES(47);
     gTeamSel->tex[0] = MTEX(res, 0);
     TS_RES(1);
@@ -818,8 +887,23 @@ void TeamSel_Init(s32 section) {
                       &gTeamSel->customCount[i], gTeamSel->custom[i]);
         gTeamSel->masterCount[i] = gTeamSel->cellCount[i];
         gTeamSel->cells[i] = gTeamSel->grid[i];
-        gTeamSel->rows[i] = gTeamSel->masterCount[i] / cols;
-        if (gTeamSel->masterCount[i] % cols) {
+#ifdef PORT
+        if (i == 0) {
+            if (stockRoster) {
+                PortZw_SelFree();
+                sZwCount = 0;
+            } else {
+                PortZw_SelLoad();
+            }
+        }
+        sTeamSkin[i]=0;sZwSel[i]=-1;
+        PortZw_GridLoad(i);
+        if (i == 0 && getenv("BT3_BACKGROUND_TEST") && getenv("BT4_ZW_PICK_AUDIT"))
+            fprintf(stderr, "ZW team selector: stock=%d warriors=%d cells=%d\n",
+                    stockRoster, sZwCount, gTeamSel->cellCount[i]);
+#endif
+        gTeamSel->rows[i] = gTeamSel->cellCount[i] / cols;
+        if (gTeamSel->cellCount[i] % cols) {
             gTeamSel->rows[i]++;
         }
     }
@@ -868,7 +952,12 @@ void TeamSel_Init(s32 section) {
     /* a remembered cursor on a cell that cannot be chosen any more goes back to column `side`, row 0 */
     for (i = 0; i < TEAMSEL_SIDES; i++) {
         for (j = 0; j < TS_MEMBER_MAX; j++) {
-            if (!ChrGrid_IsSelectable(gTeamSel->cells[i], gTeamSel->side[i]->member[j].col +
+            if (
+#ifdef PORT
+                (u32)gTeamSel->side[i]->member[j].row >= (u32)gTeamSel->rows[i] ||
+                (u32)gTeamSel->side[i]->member[j].col >= TS_COLS ||
+#endif
+                !ChrGrid_IsSelectable(gTeamSel->cells[i], gTeamSel->side[i]->member[j].col +
                                                            gTeamSel->side[i]->member[j].row * TS_COLS)) {
                 memset(&gTeamSel->side[i]->member[j], 0, sizeof(TsMember));
                 gTeamSel->side[i]->member[j].col = i;
@@ -895,7 +984,12 @@ void TeamSel_Init(s32 section) {
         }
     }
     for (i = 0; i < TEAMSEL_SIDES; i++) {
+#ifdef PORT
+        { s32 at=PortZw_GridPick(i);sTeamSkin[i]=at>=0?PORT_SKIN_CODE(sZwSkin[at],0):0; }
+        File_LoadSync(Port_SkinFile(gTeamSel->side[i]->chara,sTeamSkin[i],10,0),gTeamSel->faceFile[i],0x16800);
+#else
         File_LoadSync(gTeamSel->side[i]->chara + TS_FACE_FILE, gTeamSel->faceFile[i], 0x16800);
+#endif
         Sprite_Unpack(gTeamSel->faceFile[i], gTeamSel->faceRes[i], NULL);
         res = gTeamSel->faceRes[i];
         Res_RelocateOffsets(&res, res, res);
@@ -948,10 +1042,17 @@ void TeamSel_Init(s32 section) {
 }
 
 /* Frees the screen: the windows, the movies, the picture buffers and the work area. */
+#ifdef PORT
+void TeamSel_Init(s32 section) {
+    TeamSel_InitRoster(section, 0);
+}
+#endif
+
 void TeamSel_Term(void) {
     s32 i;
 
 #ifdef PORT
+    PortZw_SelFree();
     gUiSongIdx = -1; /* drop the port's song-name and stage-name overlays */
     gUiNameIdx = -1;
 #endif
@@ -1071,8 +1172,18 @@ void TeamSel_Draw(void) {
 #endif
         Flash_ClipSetFlags(flash, &ref, 0x80, (u8)gTeamSel->faceMask);
         Flash_FindLabel(flash, NULL, i ? "mc_name_text_r" : "mc_name_text_l", &ref);
+#ifdef PORT
+        u16 *name = PortMods_SkinName(PortZw_TeamCode(i), 0, i, gTeamSel->nameText);
+        if (name) TextBox_AttachString(flash, &ref, 0, 0, name, &gTeamSel->nameBox[i]);
+        else
+#endif
         TextBox_AttachLine(flash, &ref, 0, 0, gTeamSel->side[i]->chara, &gTeamSel->nameBox[i]);
         Flash_FindLabel(flash, NULL, i ? "mc_form_text_r" : "mc_form_text_l", &ref);
+#ifdef PORT
+        u16 *form = PortMods_SkinName(PortZw_TeamCode(i), 1, i, gTeamSel->formText);
+        if (form) TextBox_AttachString(flash, &ref, 0, 0, form, &gTeamSel->formBox[i]);
+        else
+#endif
         TextBox_AttachLine(flash, &ref, 0, 0, gTeamSel->side[i]->chara, &gTeamSel->formBox[i]);
     }
     uv.x0 = 0;
@@ -1292,7 +1403,8 @@ void TeamSel_Draw(void) {
             Flash_FindLabel(flash, NULL, "mc_color_name_text", &ref);
             if(gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color>=0 && gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color<gTeamSel->colorCount[i]) {
                 u32 *row = *(u32 **)((u8 *)&gTeamSel->costumeBox[i] + 4);
-                const u16 *label = (const u16 *)((u8 *)row + (row[1 + gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color] & ~3u));
+                const u16 *label = Bt4Costume_IsGohanSaiyaman(gTeamSel->side[i]->chara, gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color) ? NULL :
+                    (const u16 *)((u8 *)row + (row[1 + gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color] & ~3u));
                 Bt4Costume_AttachCaption(flash, &ref, gTeamSel->side[i]->chara, gTeamSel->side[i]->member[gTeamSel->side[i]->cur].color + 1, gTeamSel->colorCount[i], label, &gTeamSel->costumeBox[i]);
             } else {
                 /* Native TextBox_AttachLine also clears its callback for line -1. */
@@ -1554,6 +1666,17 @@ void TeamSel_Update(void) {
  * reproduces both. The caller ignores the value.
  */
 f32 TeamSel_Input(s32 *result) {
+#ifdef PORT
+    {extern s32 Port_NetSession(void);
+     if(!sTagSelectActive&&!Port_NetSession()){
+        if(sTeamHp35){if(PortHealth35_Editor(0,0,0,1))sTeamHp35=0;return 0;}
+        if((gTeamSel->flags&TEAMSEL_STAGE)&&(gPad[0].gamePressed&PADG_SELECT)){
+            PortHealth35_Editor(gTsProgress->battleType==2?2:1,gTeamSel->side[0]->memberCount,gTeamSel->side[1]->memberCount,0);
+            sTeamHp35=1;return 0;
+        }
+     }}
+#endif
+
     s32 i;
     s32 pads = 0;
     s32 r;
@@ -1583,6 +1706,26 @@ f32 TeamSel_Input(s32 *result) {
     }
 #endif
 
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_SWITCH36_TEST")&&!sTagSelectActive&&
+        (gTeamSel->flash[0].flags&MFLASH_PAD)){
+        static s32 tick,positioned[2][5];s32 a=gTeamSel->base;
+        gPad[0].gameHeld=gPad[0].gamePressed=gPad[0].gameRepeat=0;
+        if(++tick%25==0){
+            TeamSelSide*side=gTeamSel->side[a];s32 slot=side->cur;
+            if(!(gTeamSel->flags&TEAMSEL_STAGE)&&side->state==TEAMSEL_ST_GRID&&slot>=0&&slot<5&&!positioned[a][slot]){
+                const s32 wanted[2][2]={{3,31},{0,39}};
+                for(s32 j=0;j<gTeamSel->cellCount[a];j++)if(gTeamSel->cells[a][j].id==wanted[a][slot<1?0:1]){
+                    side->member[slot].row=j/TS_COLS;side->member[slot].col=j%TS_COLS;
+                    TeamSel_SetChips(a);side->chara=wanted[a][slot<1?0:1];TeamSel_RequestFace(a);positioned[a][slot]=1;break;
+                }
+            }
+            if(!(gTeamSel->flags&TEAMSEL_STAGE)&&side->state==TEAMSEL_ST_TEAM&&
+                ((side->memberCount>=2&&side->cur!=TS_CUR_MENU)||(side->memberCount<2&&side->cur<side->memberCount)))
+                gPad[0].gameRepeat=PADG_RIGHT;
+            else gPad[0].gamePressed=PADG_CROSS;
+            fprintf(stderr,"switch36 menu team=%d slot=%d state=%d members=%d stage=%d\n",a,slot,side->state,side->memberCount,!!(gTeamSel->flags&TEAMSEL_STAGE));
+        }
+    }
     if (!(gTeamSel->flash[0].flags & MFLASH_PAD)) {
         return;
     }
@@ -1601,6 +1744,48 @@ f32 TeamSel_Input(s32 *result) {
         }
         gTeamSel->flags |= TEAMSEL_STARTED;
     }
+
+#ifdef PORT
+    /* Private regression: normal row navigation, confirm, cancel, reselect.
+       No cursor, skin or selector state is assigned by this driver. */
+    if (getenv("BT3_BACKGROUND_TEST") && getenv("BT3_NET_LOCAL_TEST") && (getenv("BT3_ZW_NAV_TEST") || getenv("BT3_ZW_AUTO")) && sZwCount>0) {
+        static s32 tick, phase[2][TS_MEMBER_MAX], hold[2][TS_MEMBER_MAX];
+        s32 side;
+        for(side=0;side<2;side++)gPad[side].gamePressed=gPad[side].gameRepeat=0;
+        if(++tick%30==0)for(side=0;side<2;side++) {
+            TeamSelSide *sd=gTeamSel->side[side];
+            s32 member=sd->cur,cell,choice;
+            if(gTeamSel->flags&TEAMSEL_STAGE){gPad[0].gamePressed=0x200;break;}
+            if(sd->state==TEAMSEL_ST_TEAM) {
+                s32 wanted=gTeamSel->battleType==2 || sZwCount==1 ? 1 : 2;
+                if(sd->memberCount>=wanted && member!=TS_CUR_MENU)gPad[side].gameRepeat=2;
+                else gPad[side].gamePressed=0x200;
+                continue;
+            }
+            if(member<0 || member>=TS_MEMBER_MAX)continue;
+            choice=(side+member)%sZwCount;
+            for(cell=0;cell<gTeamSel->cellCount[side];cell++)if(PortZw_GridAt(side,cell)==choice)break;
+            if(cell==gTeamSel->cellCount[side])continue;
+            if(phase[side][member]==0 && sd->state==TEAMSEL_ST_GRID) {
+                if(sd->member[sd->cur].row!=cell/7)gPad[side].gameRepeat=8;
+                else if(sd->member[sd->cur].col!=cell%7)gPad[side].gameRepeat=2;
+                else {
+                    if(getenv("BT3_ZW_AUTO_HOLD") && hold[side][member]++<4)continue;
+                    fprintf(stderr,"bt3: selector buttons: team side %d member %d password row %d slot %d skin %d\n",side,member,cell/7,cell%7,sTeamSkin[side]);
+                    gPad[side].gamePressed=0x200;phase[side][member]=1;
+                }
+            } else if(phase[side][member]==1) {
+                if(sd->state==TEAMSEL_ST_PLATE){gPad[side].gamePressed=0x400;phase[side][member]=2;}
+                else if(sd->state==PORT_ST_ZWFORM)gPad[side].gamePressed=0x200;
+            } else if(phase[side][member]==2) {
+                if(sd->state==TEAMSEL_ST_GRID){
+                    fprintf(stderr,"bt3: selector buttons: team side %d member %d cancel and reselect OK\n",side,member);
+                    gPad[side].gamePressed=0x200;phase[side][member]=3;
+                } else if(sd->state==PORT_ST_ZWFORM)gPad[side].gamePressed=0x400;
+            } else if(phase[side][member]==3 && sd->state!=TEAMSEL_ST_DONE)gPad[side].gamePressed=0x200;
+        }
+    }
+#endif
 
     if (gTeamSel->flags & TEAMSEL_STAGE) {
         switch (gTeamSel->stage->state) {
@@ -1746,6 +1931,16 @@ f32 TeamSel_Input(s32 *result) {
             }
             switch (CUR_SIDE->state) {
             case TEAMSEL_ST_GRID:
+#ifdef PORT
+            {
+                s32 at=PortZw_GridPick(CUR_N);
+                if (at>=0 && (gPad[i].gamePressed & 0x200)) {
+                    sZwRow[CUR_N]=at/7;sZwCol[CUR_N]=at%7;sZwPick[CUR_N]=0;
+                    PortZw_GridChoose(CUR_N,at);
+                    break;
+                }
+            }
+#endif
                 if (gPad[i].gameRepeat & 1) {
                     TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_CHIP, "fl_off_start");
                     ChrGrid_MoveLeft(gTeamSel->cells[CUR_N], &CUR_MEMBER.col, CUR_MEMBER.row);
@@ -1942,6 +2137,9 @@ f32 TeamSel_Input(s32 *result) {
                     } else {
                         TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_FORM_CHIP, "fl_off_start");
                         TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_CHIP, "fl_on_start");
+                        #ifdef PORT
+                        sTeamSkin[CUR_N]=0;sZwSel[CUR_N]=-1;
+#endif
                         TeamSel_SetChips(CUR_N);
                         CUR_SIDE->chara = CUR_SIDE->chip[0][CUR_MEMBER.col];
                         TeamSel_RequestFace(CUR_N);
@@ -1984,7 +2182,11 @@ f32 TeamSel_Input(s32 *result) {
                         if (CUR_CELL.id == TS_CUSTOM) {
                             ItemPanel_SetChara(CUR_N, CUR_SIDE->chara, CUR_MEMBER.customCol + CUR_MEMBER.customRow * TS_COLS, 0, 1);
                         } else {
-                            ItemPanel_SetChara(CUR_N, CUR_SIDE->chara, CUR_MEMBER.row * TS_COLS + CUR_MEMBER.col,
+                            ItemPanel_SetChara(CUR_N, CUR_SIDE->chara,
+#ifdef PORT
+                                              sZwSel[CUR_N]>=0?PortZw_TeamPreset(CUR_N):
+#endif
+                                              CUR_MEMBER.row * TS_COLS + CUR_MEMBER.col,
                                           CUR_MEMBER.plate - 1, 0);
                         }
                         ItemPanel_Show(CUR_N);
@@ -2000,6 +2202,13 @@ f32 TeamSel_Input(s32 *result) {
                 } else if (gPad[i].gamePressed & 0x400) {
                     Flash_GotoLabel(&gTeamSel->flash[CUR_N + 5], "fl_custom_cansel", 1);
                     TeamSel_ClipGoto(CUR_N + 5, CUR_N, TEAMSEL_CLIP_CUSTOM_PLATE, "fl_off_start");
+                    #ifdef PORT
+                    if(sZwSel[CUR_N]>=0) {
+                        CUR_SIDE->state=sZwFrom[CUR_N];
+                        TeamSel_ClipGoto(CUR_N+3,CUR_N,sZwClip[CUR_N],"fl_on_start");
+                        PortZw_Hover(CUR_N,CUR_SIDE->state==PORT_ST_ZWFORM);
+                    } else
+#endif
                     if (CUR_SIDE->flags & TEAMSEL_SIDE_FORM) {
                         TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_FORM_CHIP, "fl_on_start");
                         CUR_SIDE->state = TEAMSEL_ST_FORM;
@@ -2044,6 +2253,9 @@ f32 TeamSel_Input(s32 *result) {
                         CUR_MEMBER.color = gTeamSel->colorCount[CUR_N] - 1;
                     }
                     TeamSel_ClipGoto(CUR_N + 5, CUR_N, TEAMSEL_CLIP_COLOR_PLATE, "fl_on_start");
+#ifdef PORT
+                    if(sZwSel[CUR_N]>=0){sTeamSkin[CUR_N]=PORT_SKIN_CODE(sZwSel[CUR_N],CUR_MEMBER.color);TeamSel_RequestFace(CUR_N);}
+#endif
                     Snd_PlaySe(1, 0);
                 } else if (gPad[i].gameRepeat & 2) {
                     TeamSel_ClipGoto(CUR_N + 5, CUR_N, TEAMSEL_CLIP_COLOR_PLATE, "fl_off_start");
@@ -2052,6 +2264,9 @@ f32 TeamSel_Input(s32 *result) {
                         CUR_MEMBER.color = 0;
                     }
                     TeamSel_ClipGoto(CUR_N + 5, CUR_N, TEAMSEL_CLIP_COLOR_PLATE, "fl_on_start");
+#ifdef PORT
+                    if(sZwSel[CUR_N]>=0){sTeamSkin[CUR_N]=PORT_SKIN_CODE(sZwSel[CUR_N],CUR_MEMBER.color);TeamSel_RequestFace(CUR_N);}
+#endif
                     Snd_PlaySe(1, 0);
                 } else if (gPad[i].gamePressed & 0x200) {
                     /* the member is complete: fix the character and its item set */
@@ -2061,6 +2276,17 @@ f32 TeamSel_Input(s32 *result) {
                     Flash_GotoLabel(&gTeamSel->flash[CUR_N + 1], "fl_in", 1);
                     TeamSel_ClipGoto(CUR_N + 5, CUR_N, TEAMSEL_CLIP_COLOR_PLATE, "fl_ok");
                     TeamSel_ClipGoto(CUR_N + 5, CUR_N, TEAMSEL_CLIP_CUSTOM_PLATE, "fl_off_start");
+                    #ifdef PORT
+                    if(sZwSel[CUR_N]>=0) {
+                        CUR_MEMBER.chara=CUR_SIDE->chara=Port_SkinChara(sZwSel[CUR_N]);
+                        CUR_MEMBER.color=PORT_SKIN_CODE(sZwSel[CUR_N],CUR_MEMBER.color);
+                        sTeamSkin[CUR_N]=CUR_MEMBER.color;
+                        if(CUR_MEMBER.plate>0)CUR_ITEMS=TS_SAVE->custom[PortZw_TeamPreset(CUR_N)].set[CUR_MEMBER.plate-1];
+                        else memset(&CUR_ITEMS,0,sizeof(TsItemSet));
+                        TeamSel_ClipGoto(CUR_N+3,CUR_N,sZwClip[CUR_N],"fl_off_start");
+                        sZwSel[CUR_N]=-1;
+                    } else
+#endif
                     if (CUR_SIDE->flags & TEAMSEL_SIDE_FORM) {
                         CUR_MEMBER.chara = CUR_SIDE->chip[0][CUR_MEMBER.form];
                         if (CUR_MEMBER.plate != 0) {
@@ -2187,6 +2413,9 @@ f32 TeamSel_Input(s32 *result) {
                         Flash_GotoLabel(&gTeamSel->flash[CUR_N + 3], "fl_in", 1);
                         TeamSel_ClipGoto(CUR_N + 1, CUR_N, TEAMSEL_CLIP_TEAM, "fl_ok");
                         TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_CHIP, "fl_on_start");
+                        #ifdef PORT
+                        sTeamSkin[CUR_N]=0;sZwSel[CUR_N]=-1;
+#endif
                         TeamSel_SetChips(CUR_N);
                         CUR_SIDE->chara = CUR_SIDE->chip[0][CUR_MEMBER.col];
                         TeamSel_RequestFace(CUR_N);
@@ -2240,6 +2469,89 @@ f32 TeamSel_Input(s32 *result) {
                 }
                 break;
 
+#ifdef PORT
+        case PORT_ST_ZW: /* the custom characters' reel */
+        case PORT_ST_ZWFORM: { /* one's forms */
+            s32 forms = CUR_SIDE->state == PORT_ST_ZWFORM;
+            s32 at = sZwRow[CUR_N] * 7 + sZwCol[CUR_N];
+            s32 clip = forms ? TEAMSEL_CLIP_FORM_CHIP : TEAMSEL_CLIP_CUSTOM_CHIP;
+            s32 rows = (sZwCount + 6) / 7;
+
+            CUR_MEMBER.customCol = sZwCol[CUR_N]; /* (the reel's cursor: the game's clip of the chip is found by these) */
+            CUR_MEMBER.form = sZwPick[CUR_N];
+            if (gPad[i].gameRepeat & 3) { /* along the row (or the forms) */
+                s32 len = forms ? sZwForms[at] : PortZw_RowLen(sZwRow[CUR_N]);
+                s32 *c = forms ? &sZwPick[CUR_N] : &sZwCol[CUR_N];
+
+                if (len > 1) {
+                    TeamSel_ClipGoto(CUR_N + 3, CUR_N, clip, "fl_off_start");
+                    *c = (*c + ((gPad[i].gameRepeat & 1) ? len - 1 : 1)) % len;
+                    CUR_MEMBER.customCol = sZwCol[CUR_N];
+                    CUR_MEMBER.form = sZwPick[CUR_N];
+                    TeamSel_ClipGoto(CUR_N + 3, CUR_N, clip, "fl_on_start");
+                    PortZw_Hover(CUR_N, forms);
+                    Snd_PlaySe(2, 0);
+                }
+            } else if (!forms && (gPad[i].gameRepeat & 0xC) && rows > 1) { /* another row */
+                s32 up = (gPad[i].gameRepeat & 8) != 0;
+
+                Flash_GotoLabel((&gTeamSel->flash[CUR_N+3]), up ? "fl_reel_down" : "fl_reel_up", 1);
+                CUR_SIDE->mask = 1;
+                TeamSel_ClipGoto(CUR_N + 3, CUR_N, clip, "fl_off_start");
+                sZwRow[CUR_N] = (sZwRow[CUR_N] + (up ? rows - 1 : 1)) % rows;
+                if (sZwCol[CUR_N] >= PortZw_RowLen(sZwRow[CUR_N])) {
+                    sZwCol[CUR_N] = PortZw_RowLen(sZwRow[CUR_N]) - 1;
+                }
+                CUR_MEMBER.customCol = sZwCol[CUR_N];
+                TeamSel_ClipGoto(CUR_N + 3, CUR_N, clip, "fl_on_start");
+                PortZw_SetChips(CUR_N, 0);
+                PortZw_Hover(CUR_N, 0);
+                Snd_PlaySe(2, up ? 2 : 1);
+            } else if (gPad[i].gamePressed & 0x200) {
+                if (!forms && at < sZwCount && sZwForms[at] > 1) { /* into its forms */
+                    sZwPick[CUR_N] = 0;
+                    Flash_GotoLabel((&gTeamSel->flash[CUR_N+3]), "fl_form", 1);
+                    CUR_SIDE->mask = 1;
+                    TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_CUSTOM_CHIP, "fl_off_start");
+                    CUR_MEMBER.form = 0;
+                    TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_FORM_CHIP, "fl_on_start");
+                    PortZw_SetChips(CUR_N, 1);
+                    PortZw_Hover(CUR_N, 1);
+                    CUR_SIDE->state = PORT_ST_ZWFORM;
+                    Snd_PlaySe(2, 0x29);
+                } else if (at < sZwCount && TeamSel_FitsDp(CUR_N,CUR_SIDE->chara) && TeamSel_IsCharaFree(CUR_N,CUR_SIDE->chara)) { /* chosen: its capsules, then its costume, as the game does a fighter */
+                    s32 skin = forms ? sZwForm[at][sZwPick[CUR_N] < sZwForms[at] ? sZwPick[CUR_N] : 0] : sZwSkin[at];
+
+                    sZwSel[CUR_N] = skin;
+                    sZwFrom[CUR_N] = CUR_SIDE->state;
+                    sZwClip[CUR_N] = clip;
+                    CUR_SIDE->flags &= ~(TEAMSEL_SIDE_FORM | TEAMSEL_SIDE_CUSTOM);
+                    Flash_GotoLabel((&gTeamSel->flash[CUR_N+5]), "fl_custom_in", 1);
+                    TeamSel_ClipGoto(CUR_N + 3, CUR_N, clip, "fl_ok");
+                    gTeamSel->plateCount[CUR_N] = gTeamSel->battleType==2?1:4;
+                    if (!(CUR_MEMBER.plate < gTeamSel->plateCount[CUR_N])) {
+                        CUR_MEMBER.plate = 0;
+                    }
+                    TeamSel_ClipGoto(CUR_N + 5, CUR_N, TEAMSEL_CLIP_CUSTOM_PLATE, "fl_on_start");
+                    gTeamSel->colorCount[CUR_N] = Port_SkinCostumes(skin);
+                    CUR_MEMBER.color = 0;
+                    CUR_SIDE->state = TEAMSEL_ST_PLATE;
+                    Snd_PlaySe(1, 1);
+                }
+            } else if (gPad[i].gamePressed & 0x400) { /* back: from the forms to the reel, from the reel to the grid */
+                Flash_GotoLabel((&gTeamSel->flash[CUR_N+3]), "fl_form", 1);
+                CUR_SIDE->mask = 1;
+                TeamSel_ClipGoto(CUR_N + 3, CUR_N, clip, "fl_off_start");
+                CUR_SIDE->state=TEAMSEL_ST_GRID;
+                TeamSel_ClipGoto(CUR_N+3,CUR_N,TEAMSEL_CLIP_CHIP,"fl_on_start");
+                TeamSel_SetChips(CUR_N);
+                CUR_SIDE->chara=CUR_SIDE->chip[0][CUR_MEMBER.col];
+                TeamSel_RequestFace(CUR_N);
+                Snd_PlaySe(2, 0x29);
+            }
+            break;
+        }
+#endif
             case TEAMSEL_ST_CUSTOM:
                 if (gPad[i].gameRepeat & 1) {
                     TeamSel_ClipGoto(CUR_N + 3, CUR_N, TEAMSEL_CLIP_CUSTOM_CHIP, "fl_off_start");
@@ -2362,6 +2674,11 @@ f32 TeamSel_Input(s32 *result) {
  * the versus battle) and 1 is returned.
  */
 s32 TeamSel_Run(s32 section) {
+#ifdef PORT
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_SWITCH36_TEST")){
+        gTsProgress->battleType=1;gTsProgress->players=0; /* requested native Team Battle */
+    }
+#endif
     s32 result = 1;
     s32 i;
     s32 j;
@@ -2370,6 +2687,13 @@ s32 TeamSel_Run(s32 section) {
     s32 cpuLevel;
 
     TeamSel_Init(section);
+#ifdef PORT
+    if (gTeamSel == NULL) {
+        extern void Port_UiNotice(const char *);
+        Port_UiNotice("Could not load the team selector. Returning to the menu.");
+        return 0;
+    }
+#endif
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         Gfx_BeginFrame();
@@ -2382,6 +2706,20 @@ s32 TeamSel_Run(s32 section) {
             TeamSel_Update();
         }
         TeamSel_Draw();
+#ifdef PORT
+        if(!(gTeamSel->flags&TEAMSEL_STAGE)&&!sTeamHp35&&!sTagSelectActive){
+            s32 first=gTeamSel->players==1?0:gTeamSel->base,last=gTeamSel->players==1?1:first;
+            for(s32 a=first;a<=last;a++){
+                s32 slot=gTeamSel->side[a]->cur;if(slot<0||slot>4)slot=-1;
+                Ps_SelectionOwner36(a,slot,gTeamSel->players==2||(gTeamSel->players==0&&a==1)?-1:a,
+                    Port_NetSession()?Port_NetName(a):"",gTeamSel->players==1?a*256:0,gTeamSel->players==1?(a+1)*256:512);
+                if(getenv("BT4_RENDER_TEST")&&getenv("BT4_SWITCH36_TEST")&&slot<0&&gTeamSel->side[a]->state==TEAMSEL_ST_TEAM){
+                    static s32 captured,stable[2]; if(++stable[a]==4&&!(captured&(1<<a))){extern void Port_TagUiCapture(s32);captured|=1<<a;Port_TagUiCapture(50+a);}
+                }
+            }
+        }
+        if(sTeamHp35)PortHealth35_Editor(0,0,0,2);
+#endif
         Font_FlushAll();
         ColorFade_Draw();
         Gfx_EndFrame(1);
@@ -2458,6 +2796,9 @@ s32 TeamSel_Run(s32 section) {
         handicap[1] = gSaveData->rule[4] ^ 1;
         cpuLevel = CpuLevel_FromSetting(gSaveData->rule[1]);
         Battle_ClearWork();
+#ifdef PORT
+        {extern void PortHp35_Mode(s32);PortHp35_Mode(gTsProgress->battleType==2?2:1);}
+#endif
         BattleSetup_SetRule(gTeamSel->players == TEAMSEL_PLAYERS_TWO, 0, bgm, timeLimit, gSaveData->rule[2],
                             gTeamSel->stage->stage, gSaveData->rule[5] ^ 1);
         switch (gTeamSel->players) {

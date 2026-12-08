@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <time.h>
 #include <mutex>
 #include <atomic>
 #include "imgui.h"
@@ -29,6 +30,7 @@ extern "C" void GsDx9_StripTextureFree(void *);
 #include "ui.h"
 #include "../../../include/battle/emotes.h"
 #include "profile_cards.h"
+#include "match_supabase.h"
 #include "bt4_dios_tube.h"
 #include "bt4_replay_video.h"
 #include "../../../include/hud_placement.h"
@@ -201,6 +203,13 @@ static const char *f1_text(const char *english) {
     struct Row { const char *en, *es, *pt; };
     static const Row rows[] = {
 #include "mods_locale.inc"
+        {"Adaptive Duel CPU", "CPU adaptativa de Duelo", "CPU adaptativa de Duelo"},
+        {"Practice without saving", "Practicar sin guardar", "Praticar sem salvar"},
+        {"Forget this matchup", "Olvidar este enfrentamiento", "Esquecer este confronto"},
+        {"Save practice", "Guardar práctica", "Salvar treino"},
+        {"Fighters %d / %d | Frames %d | Memory slot %d", "Luchadores %d / %d | Fotogramas %d | Memoria %d", "Lutadores %d / %d | Quadros %d | Memória %d"},
+        {"Rate adjustments %d / %d / %d | Level change %+d", "Ajustes de respuesta %d / %d / %d | Cambio de nivel %+d", "Ajustes de resposta %d / %d / %d | Mudança de nível %+d"},
+        {"Last saved (UTC): %s", "Último guardado (UTC): %s", "Último salvamento (UTC): %s"},
         {"Settings", "Ajustes", "Configurações"},
         {"Video", "Vídeo", "Vídeo"},
         {"Effects", "Efectos", "Efeitos"},
@@ -1357,6 +1366,30 @@ static void build_profile_editor() {
     }
 }
 
+extern "C" int Bt4Signal_Ban(char *,size_t);
+extern "C" void PortTbo_OpenCommunity(void);
+
+static void ban_draw(const char *reason) {
+    constexpr const char *id="###online-ban";
+    if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
+    const auto display=ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(display.x*.5f,display.y*.5f),ImGuiCond_Always,ImVec2(.5f,.5f));
+    if (ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoMove)) {
+        const float width=std::min(U(420.0f),display.x*.8f);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+width);
+        ImGui::TextUnformatted(PortOnline_Text(*reason?"You have been banned for:":"You have been banned from the server."));
+        if (*reason) ImGui::TextUnformatted(reason);
+        ImGui::Spacing();
+        ImGui::TextUnformatted(PortOnline_Text("If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord."));
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (ImGui::Button(PortOnline_Text("Go to Discord"))) PortTbo_OpenCommunity();
+        ImGui::SameLine();
+        if (ImGui::Button(PortOnline_Text("Exit Online"))) exit(0);
+        ImGui::EndPopup();
+    }
+}
+
 static void build_net(void) {
     static char name[17] = "Player", address[64] = "", port[8] = "7000";
     static int tab, roll = -1, delay = 1, battle = -1, timeLimit = 3, speed = -1;
@@ -1700,10 +1733,6 @@ static void chat_close(void) {
 static int chat_event(const SDL_Event *ev) {
     int key = *PortInput_ChatKey();
     if (ev->type == SDL_EVENT_KEY_DOWN && ev->key.scancode == SDL_SCANCODE_ESCAPE) {
-        chat_close();
-        return 1;
-    }
-    if (ev->type == SDL_EVENT_KEY_DOWN && !sChatKeyHeld && !ev->key.repeat && key > 0 && (int)ev->key.scancode == key) {
         chat_close();
         return 1;
     }
@@ -2545,6 +2574,41 @@ static void update_prompt_draw(void) {
 }
 
 static void ui_tab(PortVideo &v) {
+    {
+        const struct { const char *label, *key; int initial; } panels[] = {
+            {"Show Allied HP", "hp_hud_allies", 1},
+            {"Show Enemy HP", "hp_hud_enemies", 1},
+            {"Show All Enemy HP Slots", "hp_hud_enemy_roster", 0},
+        };
+        for (const auto &panel : panels) {
+            bool enabled = Port_Setting(panel.key,panel.initial) != 0;
+            if(ImGui::Checkbox(panel.label,&enabled)){
+                Port_SettingSave(panel.key,enabled);Port_SettingsWrite();
+            }
+        }
+        const char *labels[]={"Disabled","Remaining bars","Health percentage","Remaining lives"};
+        int own=Port_Setting("own_health_display",2);
+        if(own<0||own>3)own=2;
+        if(ImGui::Combo("Your health detail",&own,labels,4)){
+            Port_SettingSave("own_health_display",own);Port_SettingsWrite();
+        }
+        int allied=Port_Setting("allied_health_display",0);
+        if(allied<0||allied>3)allied=0;
+        if(ImGui::Combo("Allied health detail",&allied,labels,4)){
+            Port_SettingSave("allied_health_display",allied);Port_SettingsWrite();
+        }
+        int mode=Port_Setting("enemy_health_display",Port_Setting("tag_enemy_health_displa",1));if(mode<0||mode>3)mode=1;
+        if(ImGui::Combo("Enemy health display",&mode,labels,4)){
+            Port_SettingSave("enemy_health_display",mode);Port_SettingsWrite();
+        }
+        const char *positions[]={"Above opponent","Native HUD"};
+        int position=Port_Setting("enemy_health_position",0)==1;
+        if(ImGui::Combo("Tag Team enemy health position",&position,positions,2)){
+            Port_SettingSave("enemy_health_position",position);Port_SettingsWrite();
+        }
+        ImGui::TextDisabled("Local display for Tag Team, Single, Team and DP battles; online and offline.");
+        ImGui::Separator();
+    }
     if (ImGui::Button(profile_label("Customize HUD","Personalizar HUD","Personalizar HUD")))
         hudPlacementOpen=true;
     bool showCards=Port_Setting("hud_online_cards",1)!=0;
@@ -2700,6 +2764,8 @@ extern "C" void Port_AudioRefresh(void);
 // The community's fixes of the game's fighting mechanics (port/src/bt3_zcounter2.c, bt3_bombardment.c): each one on or
 // off, read when a fight starts (src/battle/btl_char_mgr.c). Off, the game's own code runs, unchanged. Never online
 // (both players would have to agree on them) and never in a replay (it was recorded with the game's own rules).
+extern "C" int Port_AdaptiveInfo(int field);
+extern "C" void Port_AdaptiveCommand(int command);
 static void tech_tab(void) {
     ImGui::TextWrapped("%s",f1_text("Optional mechanics adjustments for offline duels. Disabled by default; not applied to online play, Tag Team or replays."));
     bool z=Port_Setting("tech_zcounter2",0)!=0,b=Port_Setting("tech_bombardment",0)!=0;
@@ -2730,6 +2796,26 @@ static void tech_tab(void) {
     bool zc=Port_Setting("train_drill_zc",1)!=0;
     if(ImGui::Checkbox("La CPU siempre hace contra Z",&zc)){Port_SettingSave("train_drill_zc",zc);Port_SettingsWrite();}
     ImGui::SetItemTooltip("%s","Cada vez que la golpeas te hace contra Z (100%), tambien despues de tu contra Z, para practicar la cadena.");
+    if (Port_AdaptiveInfo(0)) {
+        ImGui::SeparatorText(f1_text("Adaptive Duel CPU"));
+        ImGui::Text(f1_text("Fighters %d / %d | Frames %d | Memory slot %d"),
+                    Port_AdaptiveInfo(3), Port_AdaptiveInfo(4), Port_AdaptiveInfo(2), Port_AdaptiveInfo(5));
+        ImGui::Text(f1_text("Rate adjustments %d / %d / %d | Level change %+d"),
+                    Port_AdaptiveInfo(7), Port_AdaptiveInfo(8), Port_AdaptiveInfo(9), Port_AdaptiveInfo(6));
+        const time_t timestamp = Port_AdaptiveInfo(10);
+        char saved[24] = "-";
+        if (timestamp > 0) {
+            if (const struct tm *when = gmtime(&timestamp)) strftime(saved, sizeof(saved), "%Y-%m-%d %H:%M:%S", when);
+        }
+        ImGui::Text(f1_text("Last saved (UTC): %s"), saved);
+        bool practice = Port_AdaptiveInfo(1) != 0;
+        if (ImGui::Checkbox(f1_text("Practice without saving"), &practice)) Port_AdaptiveCommand(1);
+        if (ImGui::Button(f1_text("Forget this matchup"))) Port_AdaptiveCommand(2);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!practice || Port_AdaptiveInfo(2) < 30);
+        if (ImGui::Button(f1_text("Save practice"))) Port_AdaptiveCommand(3);
+        ImGui::EndDisabled();
+    }
 }
 
 static const char *const kEmoteNames[] = {
@@ -2740,7 +2826,7 @@ static const char *const kEmoteNames[] = {
             "16  Dance 04", "17  Dance 05", "18  Pose 5", "19  Habilidad 3", "20  Muerte",
             "21  Bingo 01", "22  Bingo 02", "23  Female Standing Pose",
             "24  Dancing", "25  Step Hip Hop Dance", "26  Silly Dancing", "27  Rumba Dancing",
-            "28  Celebrate Me"
+            "28  Celebrate Me", "29  Head Spinning", "30  Jazz Dancing", "31  Flair"
 };
 static_assert(IM_ARRAYSIZE(kEmoteNames) == BTL_EMOTE_COUNT + 1, "One label per emote");
 
@@ -3037,12 +3123,27 @@ static void controls_tab(void) {
         sticks_panel(player);
     }
     {
+        extern int PortInput_TagTargetMethod(int,int);
         int method=PortInput_TagTargetMethod(player,-1);
-        const char *choices[]={"L3",PortOnline_Text("L3 / Right stick"),PortOnline_Text("L3 / D-pad")};
-        if(ImGui::Combo(PortOnline_Text("Target selection"),&method,choices,3)){
-            PortInput_TagTargetMethod(player,method);
+        bool l3=method==2;
+        if(ImGui::Checkbox("L3 target switching (Tag Team)",&l3))PortInput_TagTargetMethod(player,l3?2:1);
+        ImGui::TextDisabled("Right Analog Stick remains active.");
+        int style=Port_Setting("tag_classic_forms",0)!=0?0:1;
+        if(ImGui::Combo("Transformation / Fusion controls",&style,"Classic\0Modern\0")){
+            Port_SettingSave("tag_classic_forms",style==0);
+            Port_SettingsWrite();
         }
-        ImGui::SetItemTooltip(PortOnline_Text("L3 cycles through enemies and allies in Tag Team. Use the configured directional input to select a target."));
+        if(style==1)ImGui::TextDisabled("Tap R3: transformations | Hold R3: fusions | R3 or Circle: close");
+    }
+    if(ImGui::TreeNode("Fusion Settings")){
+        const char *choices[]={"Automatic - Nearest Compatible Partner","Manual - Select Fusion Partner"};
+        int partner=Port_Setting("tag_fusion_partner_selection",0)==1;
+        if(ImGui::Combo("Fusion Partner Selection",&partner,choices,2)){
+            Port_SettingSave("tag_fusion_partner_selection",partner);
+            Port_SettingsWrite();
+        }
+        ImGui::TextDisabled("Works with Classic and Modern controls. In online Tag Team, the room host selects the rule.");
+        ImGui::TreePop();
     }
     ImGui::TextDisabled("%s", f1_text("Choose a binding, then press the new key or button. Esc keeps it, Delete clears it;"));
     ImGui::TextDisabled("%s", f1_text("with a controller, press nothing for five seconds to keep it."));
@@ -3853,11 +3954,14 @@ static void chat_draw(void) {
         }
 
         if (sChat) {
-            if (sChatFocus) {
+            Port_MatchChatCheck(names[0]);
+            const auto muteUntil=Bt4MatchChat_MuteUntil(names[0]);
+            if (sChatFocus && !muteUntil) {
                 ImGui::SetKeyboardFocusHere();
                 sChatFocus = false;
             }
             ImGui::SetNextItemWidth(w);
+            ImGui::BeginDisabled(muteUntil!=0);
             if (ImGui::InputText("##chatline", sChatBuf, sizeof(sChatBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
                 const char *p = sChatBuf;
                 while (*p == ' ') {
@@ -3873,7 +3977,16 @@ static void chat_draw(void) {
                     sChatFocus = true;
                 }
             }
-            ImGui::TextDisabled(sChatSoon ? "1 line/s: Enter to send" : "Enter: send   Esc/Tab: close   Ctrl+V: paste");
+            ImGui::EndDisabled();
+            if (muteUntil != 0) {
+                char date[64]={};
+                SDL_DateTime local={};
+                if (muteUntil>0 && muteUntil<=INT64_MAX/1000000000 &&
+                    SDL_TimeToDateTime(muteUntil*1000000000,&local,true))
+                    SDL_snprintf(date,sizeof(date),"%04d-%02d-%02d %02d:%02d",local.year,local.month,local.day,local.hour,local.minute);
+                if (date[0]) ImGui::TextDisabled(PortOnline_Text("Chat muted until %s."),date);
+                else ImGui::TextDisabled("%s",PortOnline_Text("You are muted."));
+            } else ImGui::TextDisabled(sChatSoon ? "1 line/s: Enter to send" : "Enter: send   Esc: close   Ctrl+V: paste");
         }
     }
     ImGui::End();
@@ -4024,7 +4137,8 @@ static bool frame_build(void) {
     meter_count();
     sBuilt = false;
     UiA11y_Frame(sReady && sOpen && !sQuit, !sQuit);
-    if (!sReady || (!sOpen && !sQuit && !sUpdPromptOpen && !sUpdPromptQueued && !notice && !overlay && !meter && !names && !showTagCard && !showTagEncounter && !showRankedToast && !bars && !chat && !banner && !ballNoticeOn && !saving && !tagMenu && !voice && !watched && !updateAvailable && !mods && !rankedPreview && !profileHeaderOn && !emoteWheel)) {
+    const bool profileFlagAudit=getenv("BT4_RENDER_TEST") && getenv("BT4_PROFILE_FLAG_AUDIT");
+    if (!sReady || (!profileFlagAudit && !sOpen && !sQuit && !sUpdPromptOpen && !sUpdPromptQueued && !notice && !overlay && !meter && !names && !showTagCard && !showTagEncounter && !showRankedToast && !bars && !chat && !banner && !ballNoticeOn && !saving && !tagMenu && !voice && !watched && !updateAvailable && !mods && !rankedPreview && !profileHeaderOn && !emoteWheel)) {
         return false;
     }
     if (sPadHold && sCapKind != 2) { // a binding was taken: the controller works the window again once nothing is held
@@ -4061,6 +4175,17 @@ static bool frame_build(void) {
     ImGui_ImplSDL3_NewFrame();
     ui_scale_apply(); // (the window's size is known from here)
     ImGui::NewFrame();
+    if (profileFlagAudit) {
+        static int frames;
+        ImGui::Begin("##bt4-profile-flag-audit");
+        const bool loaded=profile_country_flag(ImGui::GetWindowDrawList(),0,ImGui::GetCursorScreenPos(),32);
+        ImGui::End();
+        if (!loaded) exit(4);
+        if (++frames == 4) {
+            fprintf(stderr,"BT4 flags PASS: atlas uploaded and rendered across multiple frames\n");
+            exit(0);
+        }
+    }
     update_prompt_draw();
     // The mouse pointer is hidden over the game's picture and shown with a window of this file that takes the mouse:
     // the settings, the online windows, the question before the game closes, a chat line being typed (setting
@@ -4079,7 +4204,18 @@ static bool frame_build(void) {
         } else if (sNet&&sProfileEditor) {
             build_profile_editor();
         } else if (sNet) {
-            build_net();
+            char reason[768];
+            if (Bt4Signal_Ban(reason,sizeof(reason))) {
+                static bool cleaned=false;
+                if (!cleaned) {
+                    Port_LobbyCancel();
+                    Port_LobbyDo(LOBBY_LEAVE,0,0);
+                    cleaned=true;
+                }
+                ban_draw(reason);
+            } else {
+                build_net();
+            }
         } else {
             build();
         }

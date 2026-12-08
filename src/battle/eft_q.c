@@ -216,6 +216,38 @@ void EftGlow_SetType(EftGlow *w, s32 objId, s32 type, s32 paramFlags) {
             EftGlow_ColorFromBytes(&w->color[i], &gEftGlowCfg->color[w->type * EFT_GLOW_ROW + j + 1]);
         }
     }
+#ifdef PORT
+    { /* PC: a warrior's aura colour (plat_mods.c Port_SkinAuraOf) on its glow too (the charge's and the dash's light):
+         each colour keeps its brightness and takes the hue */
+        extern s32 Port_SkinAuraOf(s32 player);
+        s32 bgr = objId >= 0 && objId < 2 ? Port_SkinAuraOf(objId) : 0;
+
+        if (bgr > 0) {
+            f32 c[3], m;
+            Vec4 *v[6];
+            s32 k, q;
+
+            c[0] = (f32)(bgr & 0xFF);
+            c[1] = (f32)((bgr >> 8) & 0xFF);
+            c[2] = (f32)((bgr >> 16) & 0xFF);
+            m = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+            m = m < 1.0f ? 1.0f : m;
+            v[0] = &w->colorA;
+            v[1] = &w->colorB;
+            for (k = 0; k < 4; k++) {
+                v[2 + k] = &w->color[k];
+            }
+            for (k = 0; k < 6; k++) {
+                f32 l = v[k]->x > v[k]->y ? (v[k]->x > v[k]->z ? v[k]->x : v[k]->z) : (v[k]->y > v[k]->z ? v[k]->y : v[k]->z);
+                f32 *f = &v[k]->x;
+
+                for (q = 0; q < 3; q++) {
+                    f[q] = l * (c[q] / m + (1.0f - c[q] / m) * 0.15f);
+                }
+            }
+        }
+    }
+#endif
 }
 
 /* Reads the fighter's aura type, parameter flags and height into the glow. */
@@ -1036,10 +1068,10 @@ void EftFlashMgr_Update(EftQTask *task) {
     }
     for (i = 0; i < count; i++) {
         if (BtlCharApi_IsFlag8Action104(i)) {
-            EftFlashArg arg = { { 255.0f, 255.0f, 255.0f, 128.0f }, 0.5f, 1.0f, 0.5f, -1, 0 };
+            EftFlashArg arg = { { 255.0f, 255.0f, 255.0f, 128.0f }, 0.5f, 1.0f, 0.5f, i, 0 };
 
             if (!(gEftFlash->flags & 1)) {
-                EftFlash_Start(&arg);
+                EftFlash_StartOwned(&arg);
                 if (i == 0) {
                     gEftFlash->flags |= 2;
                 } else {
@@ -1164,6 +1196,18 @@ void EftFlash_Draw(EftQTask *task) {
     OtEntry *e;
 
     Vec4_Lerp((Vec4 *)&col, (Vec4 *)&clear, (Vec4 *)&w->arg.color, w->fade);
+#ifdef BT4_TAG_TEAM_EXPANDED
+    extern s32 TagBattle_Active(void),TagBattle_ViewActor(void),BattleSide_GetObjId(s32);
+    if(TagBattle_Active()&&w->arg.color.x>=250&&w->arg.color.y>=250&&w->arg.color.z>=250&&
+       (Battle_IsSplitScreen()||w->arg.objId<0||w->arg.objId!=BattleSide_GetObjId(TagBattle_ViewActor()))){
+        /* Keep the native task and its rush timing. Only the white overlay
+         * from other fighters is limited, even if its task is still waiting. */
+        const f32 age=w->inMax-w->arg.in+w->frames+w->outMax-w->arg.out;
+        if(age>=12.0f)return;
+        f32 alpha=age<6.0f?40.0f:(12.0f-age)*(40.0f/6.0f);
+        if(col.w>alpha)col.w=alpha;
+    }
+#endif
     p = (EftQSpritePkt *)gOtCur;
     gOtCur = (u32 *)(p + 1);
     p->dmaTag = 0x20000003;

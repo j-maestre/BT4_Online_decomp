@@ -1033,3 +1033,13 @@ int PortCoop_Unlocked(int i) {
     return i <= 0 || PortCoop_Done(i) || PortCoop_Done(i - 1);
 }
 const char *PortCoop_ChSecret(int i) { return ch(i) ? ch(i)->secret : ""; }
+
+/* BT4_RENDER_TEST + BT4_COOP_RESULT_TEST=1 (win) or 2 (defeat): a made-up result, for the result screen's test
+   (src/menu/menu_c_c.c, CoopResult_Run). */
+void PortCoop_TestResult(int lost) {
+    memset(sRes, 0, sizeof(sRes));
+    sRes[RES_VALID] = 1; sRes[RES_WON] = !lost; sRes[RES_GRADE] = lost ? 0 : 2; sRes[RES_SCORE] = 80; sRes[RES_SHARE] = 560;
+    sRes[RES_REVIVES] = 1; sRes[RES_DOWNS] = 0; sRes[RES_ZP] = sRewardZp = lost ? 0 : 5300; sRes[RES_XP] = lost ? 0 : 194;
+    sRes[RES_BEFORE] = 42; sRes[RES_AFTER] = lost ? 42 : 43; sRes[RES_MILLE] = 300; sRes[RES_DIFF] = 1; sRes[RES_MINE] = 1;
+    sResTime = lost ? 0 : 151; sResRecord = !lost;
+}

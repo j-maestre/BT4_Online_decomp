@@ -142,7 +142,6 @@ int __wrap_main(int argc, char **argv) {
     void **dealloc = (void **)((uint8_t *)tib + 0x1478); /* TEB.DeallocationStack */
     void *base = tib->StackBase, *limit = tib->StackLimit, *old = *dealloc;
     uint8_t *stack;
-
     sArgc = argc;
     sArgv = argv;
     if (getenv("BT3_SIGN_TEST") != NULL) { /* testing the build key's signature (gs/net_match.c): prints and ends */
@@ -551,6 +550,18 @@ unsigned Port_GameBigAlloc(int size) {
     (void)size;
     return 0;
 #endif
+}
+
+unsigned Port_GameBigCapacity(unsigned addr) {
+#if PORT_LOW_REGION
+    if (sLowArena != NULL && addr >= Port_Addr(sLowArena) + 16 && addr < Port_Addr(sLowNext)) {
+        const uint64_t *header = (const uint64_t *)Port_Ptr(addr) - 2;
+        return (unsigned)(header[0] - 16);
+    }
+#else
+    (void)addr;
+#endif
+    return 0;
 }
 
 /* 1 if `addr` was such a block (it is given back); 0: it is the game heap's (Heap_Free goes on). */

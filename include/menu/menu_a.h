@@ -177,7 +177,7 @@ extern MenuProgress *gProgress;
 /* ---- MainMenu (menu_a.c) ---- */
 
 #ifdef PORT
-#define MAINMENU_ITEM_MAX 14 /* PC: "Tenkaichi Budokai Online" (11), "Entrenamiento avanzado" (12), "Historia cooperativa" (13) */
+#define MAINMENU_ITEM_MAX 15 /* PC: "Tenkaichi Budokai Online" (11), "Z Warriors" (12), "Entrenamiento avanzado" (13), "Historia cooperativa" (14) */
 #else
 #define MAINMENU_ITEM_MAX 11
 #endif

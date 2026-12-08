@@ -43,6 +43,8 @@ static unsigned sSeenAt;
 static uint64_t sSaidMs, sHeardMs;
 static int sSaid, sHeard;        /* (whether there was one: the clock may still read 0) */
 static volatile int sEnabled = -1, sMuted;
+static SDL_SpinLock sMutedPlayersLock;
+static char sMutedPlayers[48][64];
 
 /* Copies `len` bytes of `in` into `out` (CHAT_TEXT + 1) as described above, without spaces at either end. Returns the
    length kept. */
@@ -145,6 +147,30 @@ int PortChat_Muted(void) {
     return sMuted;
 }
 
+int PortChat_PlayerMuted(const char *name) {
+    int found=0;
+    if(!name||!*name)return 0;
+    SDL_LockSpinlock(&sMutedPlayersLock);
+    for(unsigned i=0;i<sizeof(sMutedPlayers)/sizeof(sMutedPlayers[0]);++i)
+        if(!SDL_strcasecmp(sMutedPlayers[i],name)){found=1;break;}
+    SDL_UnlockSpinlock(&sMutedPlayersLock);
+    return found;
+}
+
+int PortChat_PlayerMute(const char *name,int on) {
+    int found=-1,freeSlot=-1;
+    if(!name||!*name||strlen(name)>=sizeof(sMutedPlayers[0]))return 0;
+    SDL_LockSpinlock(&sMutedPlayersLock);
+    for(unsigned i=0;i<sizeof(sMutedPlayers)/sizeof(sMutedPlayers[0]);++i){
+        if(!sMutedPlayers[i][0]&&freeSlot<0)freeSlot=(int)i;
+        if(!SDL_strcasecmp(sMutedPlayers[i],name)){found=(int)i;break;}
+    }
+    if(on&&found<0&&freeSlot>=0)SDL_strlcpy(sMutedPlayers[freeSlot],name,sizeof(sMutedPlayers[0]));
+    if(!on&&found>=0)sMutedPlayers[found][0]=0;
+    SDL_UnlockSpinlock(&sMutedPlayersLock);
+    return !on||found>=0||freeSlot>=0;
+}
+
 void PortChat_MutedSet(int on) {
     sMuted = on != 0;
 }
@@ -155,7 +181,7 @@ int PortChat_Say(const char *text) {
     int len, k, slot = 0;
     const char *name;
 
-    if (text == NULL || !PortChat_Enabled()) {
+    if (text == NULL || !PortChat_Enabled() || Bt4MatchChat_MuteUntil(Port_NetName(Port_NetMe()))) {
         return 0;
     }
     len = clean(text, (int)strlen(text), line);
@@ -188,6 +214,7 @@ int PortChat_Say(const char *text) {
     sOut[slot].len = len;
     memcpy(sOut[slot].text, line, (size_t)len);
     SDL_UnlockSpinlock(&sLock);
+    Port_MatchChatLog(Port_NetName(Port_NetMe()), Port_NetName(!Port_NetMe()), line);
     return 1;
 }
 
@@ -238,6 +265,7 @@ void PortChat_Heard(uint32_t seq, const char *text, int len) {
         return;
     }
     name = sender_of(0);
+    if(PortChat_PlayerMuted(name))return;
     SDL_LockSpinlock(&sLock);
     for (k = 0; k < SEEN; k++) {
         if (sSeen[k] == seq) { /* a line already heard, sent again */

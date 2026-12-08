@@ -107,11 +107,11 @@ typedef struct {
     int cursor;                  /* 0x10C: row 0..3 */
     int timer;                   /* 0x110 */
     int unk114;
-    int items[14];               /* 0x118: item ids in list order (MAINMENU_ITEM_MAX: the PC's three items too) */
-    int itemCount;               /* 0x150 */
-    int top;                     /* 0x154: list index of the plate above the first row (a ring) */
+    int items[15];               /* 0x118: item ids in list order (MAINMENU_ITEM_MAX: the PC's three items too) */
+    int itemCount;               /* 0x154 */
+    int top;                     /* 0x158: list index of the plate above the first row (a ring) */
 } A11yMainMenu;
-LAYOUT_ASSERT(offsetof(A11yMainMenu, top) == 0x154, "MainMenu");
+LAYOUT_ASSERT(offsetof(A11yMainMenu, top) == 0x158, "MainMenu");
 extern A11yMainMenu GAME_PTR gMainMenu;
 #define MAINMENU_CHOSEN 1
 #define MAINMENU_LEAVING 2
@@ -1316,6 +1316,7 @@ static void sim_top(void) {
    list). Only in memory: it comes from the disc each run. */
 #define FIGHTER_NAME_CACHE 512 /* BT4 includes character ids beyond BT3's random cell. */
 static char sNameCache[FIGHTER_NAME_CACHE][64];
+static int sNameCacheCount;
 
 /* The name of character `chara` from a select's own text (line chara of its name and form files: sections 43 and 44
    of the versus select, as CharSel_Draw shows them), and its form after it when that says something else. */
@@ -1352,6 +1353,7 @@ static void name_cache_fill(uint32_t GAME_PTR nameText, uint32_t GAME_PTR formTe
     if (nameText[1] >> 2 != 0 && (int)(nameText[1] >> 2) - 1 < lines) {
         lines = (int)(nameText[1] >> 2) - 1;
     }
+    sNameCacheCount = lines;
     for (chara = 0; chara < lines; chara++) {
         chara_name(name, sizeof(name), nameText, formText, chara);
     }
@@ -1359,7 +1361,12 @@ static void name_cache_fill(uint32_t GAME_PTR nameText, uint32_t GAME_PTR formTe
 
 void Port_CacheFighterNames(void GAME_PTR names,void GAME_PTR forms) {
     memset(sNameCache,0,sizeof(sNameCache));
+    sNameCacheCount = 0;
     name_cache_fill((uint32_t GAME_PTR)names,(uint32_t GAME_PTR)forms);
+}
+
+int Port_CachedFighterCount(void) {
+    return sNameCacheCount;
 }
 
 /* A name from sNameCache, or the character's number when no select has given it yet. */

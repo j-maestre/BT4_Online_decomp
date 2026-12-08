@@ -22,6 +22,8 @@
 #include "supabase_signal.h"
 #include "voice.h"
 #include "update_sign.h"
+extern "C" void Bt4MatchChat_Log(const char *,const char *,const char *,const char *);
+extern "C" void Bt4MatchChat_Check(const char *);
 extern "C" void Port_RankedShutdown(void);
 #define JSON_NOEXCEPTION
 #include "../../third_party/voice/json.hpp"
@@ -49,6 +51,9 @@ Bt4ProfileCard profileCard(const Dj &card){
         result.bannerRgb=bannerRgb->get<unsigned>();
         result.hasBannerRgb=1;
     }
+    const auto country=text(card,"country");
+    if (country.size()==2 && country[0]>='A' && country[0]<='Z' &&
+        country[1]>='A' && country[1]<='Z') memcpy(result.country,country.c_str(),3);
     const auto media=card.find("media");
     if(media!=card.end()&&media->is_object()){
         auto copy=[&](char (&out)[37],const char *kind){
@@ -79,11 +84,19 @@ struct Discovery {
     unsigned outcomeTick=0,reportSerial=0;int outcomeBits=0,reportState=0;
     int resultRating=0,resultDelta=0;
     int replayPing=-1;
+    Uint64 performanceStart=0,performanceWindow=0,performanceNext=0;
+    unsigned performanceTick=0,performanceLowMs=0,performanceRequest=0;
+    bool performanceDone=false,performanceCancel=false;
     Uint64 reportAt=0;Dj report,characters;
     unsigned rockCandidate=0,rockCandidateTick=0;
     bool rockSubmitted=false,quick=false,rockRoundEnded=false;
 } d;
 bool rankedNext=false;
+int rankedFighterNext=-1;
+int rankedPointsFilter=0;
+std::string rankedRematchNext;
+std::atomic<int> rankedRound{0};
+bool rankedRegionOnly=true;
 std::atomic<bool> rankedActive{false};
 std::atomic<bool> rankedRocksAvailable{false};
 std::atomic<unsigned> rankedRockSeed{0};
@@ -296,6 +309,7 @@ void error(const std::string &code){
         code=="UPDATE_REQUIRED"?"This is an old or incompatible version. Please update the complete BT4 launcher.":
         code=="AUTH_REQUIRED"?"Online sign-in failed. Check your connection and try again.":
         code=="NICKNAME_REQUIRED"?"Choose a nickname before playing online.":
+        code=="RANKED_REMATCH_UNAVAILABLE"?"The Ranked rematch is no longer available.":
         code=="ROOM_ROUTE_EXPIRED"?"This room code belongs to an older online route. Ask the host for a new code.":
         code=="ROUTE_CHANGED"||code=="ROUTE_REFRESH_REQUIRED"||code=="ROUTE_RECOVERING"?"The online room service is changing over. Wait a moment and try again.":
         code=="BAD_REQUEST"||code=="BAD_PROFILE"||code=="BAD_CAPACITY"?"The room settings are invalid. Review them and try again.":
@@ -368,7 +382,9 @@ bool takeSignal(const Dj &body){
 void metadata(const Dj &body){
     auto generation=text(body,"generation");if(generation.empty())return;
     if(d.descriptor.is_object()&&!text(d.descriptor,"generation").empty()&&generation!=text(d.descriptor,"generation"))return;
-    d.descriptor=body;d.waiting=false;auto members=body.find("members");if(members==body.end()||!members->is_array())return;
+    const bool admitted=!d.descriptor.is_object();
+    d.descriptor=body;d.waiting=false;
+    if(d.ranked)rankedRound=int(std::min(number(body,"ranked_round"),3u));auto members=body.find("members");if(members==body.end()||!members->is_array())return;
     if((d.ranked||d.quick)&&!d.rockRoundEnded){
         const unsigned seed=number(body,d.ranked?"ranked_rock_seed":"quick_rock_seed");
         if(seed && seed<=8388608)rankedRockSeed=seed;
@@ -383,6 +399,9 @@ void metadata(const Dj &body){
     }
     PortVoice_P2PSession(1,body.dump().c_str(),nullptr,0);
     unsigned self=number(body,"self");std::string nonce;for(char c:generation)if(c!='-')nonce+=c;
+    if(admitted&&(d.quick||d.ranked))for(const auto &member:*members){
+        if(self&&number(member,"peer")==self)Bt4MatchChat_Check(text(member,"name").c_str());
+    }
     if(d.turnState==Discovery::NoPeer&&self&&members->size()>1){
         d.turnRequest=++serial;
         auto args=Dj{{"generation",generation}}.dump();
@@ -432,6 +451,14 @@ void pump(){
                     d.turnState=Discovery::Finished;
                     if(d.descriptor.is_object()){auto current=d.descriptor;metadata(current);}
                 }
+                continue;
+            }
+            if(d.performanceRequest&&reply==d.performanceRequest){
+                d.performanceRequest=0;
+                const auto state=text(*body,"state");
+                d.performanceCancel=state=="cancelled";
+                d.performanceDone=d.performanceCancel||state=="expired"||state=="completed";
+                if(d.performanceCancel)watchFinish(false);
                 continue;
             }
             if(d.reportSerial&&reply==d.reportSerial){
@@ -502,16 +529,19 @@ extern "C" int Bt4Discovery_Begin(unsigned generation,int role,int protocol,uint
     Dj local=Dj::parse(addresses,nullptr,false);if(!local.is_array()||local.empty()||local.size()>4)return 0;
     d.generation=generation;d.on=true;d.waiting=false;d.status={};d.status.state=1;d.descriptor=Dj();d.addresses.clear();d.announced.clear();d.localAddresses=local;
     d.announcements.clear();d.retryAt.clear();d.earlySignals.clear();d.reconcile=0;d.reconcileAt=0;d.refreshRoom=false;
-    d.ranked=rankedNext&&role==3;rankedNext=false;d.sawFight=false;d.reportPending=false;
+    d.ranked=rankedNext&&role==3;rankedNext=false;rankedRound=0;d.sawFight=false;d.reportPending=false;
     rankedActive=d.ranked;
     rankedRockSeed=0;d.rockCandidate=d.rockCandidateTick=0;d.rockSubmitted=d.rockRoundEnded=false;
     d.quick=role==3&&!d.ranked;
     d.outcomeTick=d.reportSerial=0;d.outcomeBits=d.reportState=0;d.reportAt=0;d.report=Dj();d.characters=Dj();clipEpoch=0;
     d.resultRating=d.resultDelta=0;
     d.replayPing=-1;
+    d.performanceStart=d.performanceWindow=d.performanceNext=0;
+    d.performanceTick=d.performanceLowMs=d.performanceRequest=0;
+    d.performanceDone=d.performanceCancel=false;
     char hash[17];snprintf(hash,sizeof(hash),"%016llx",(unsigned long long)content);d.content=hash;d.wire="bt4-duel-"+std::to_string(protocol);
     if(d.ranked){
-        d.wire+=":result2";
+        d.wire+=":result2:noring1";
         if(rankedRocksAvailable)d.wire+=":rock1";
     }
     d.profile={{"mode",role==5?"lobby":"duel"},{"wire",d.wire},{"content",d.content},{"rules",queue&&*queue?queue:"S"},{"name",std::string(name).substr(0,19)},{"capacity",role==5?LOBBY_SLOTS:LOBBY_CLASSIC_SLOTS}};
@@ -520,8 +550,17 @@ extern "C" int Bt4Discovery_Begin(unsigned generation,int role,int protocol,uint
         if(nextTournament)d.profile["rules"]="public-tournament";
         nextListed=nextTournament=false;
     }
-    if(d.ranked){d.profile["ruleset"]="solo";d.profile["rules"]="S";d.profile["abandonment_version"]=2;}
-    if(d.quick)d.profile["rock_version"]=1;
+    if(d.ranked){
+        static const char *const choices[]={"similar","higher","any"};
+        d.profile["ruleset"]="solo";d.profile["rules"]="S";
+        d.profile["abandonment_version"]=2;d.profile["ranked_version"]=2;
+        d.profile["points_filter"]=choices[rankedPointsFilter];
+        d.profile["region_filter"]=rankedRegionOnly;
+        if(rankedFighterNext>=0)d.profile["fighter"]=rankedFighterNext;
+        if(!rankedRematchNext.empty())d.profile["rematch"]=rankedRematchNext;
+        rankedRematchNext.clear();
+    }
+    rankedFighterNext=-1;
     d.began=SDL_GetTicks();d.leaseAt=d.began+60000;
     if(!Bt4Signal_Open()){d.on=false;rankedActive=false;return 0;}
     // Explicit reset precedes the new admission in the single HTTP queue.
@@ -595,7 +634,7 @@ extern "C" void Port_ProfileCardForPlayer(const char *name,Bt4ProfileCard *out){
         const auto card=member.find("card");
         if(card!=member.end()&&card->is_object())*out=profileCard(*card);
         const auto wins=member.find("wins"), losses=member.find("losses");
-        if(d.ranked&&wins!=member.end()&&losses!=member.end()&&wins->is_number_integer()&&losses->is_number_integer()){
+        if(wins!=member.end()&&losses!=member.end()&&wins->is_number_integer()&&losses->is_number_integer()){
             out->rankedWins=int(std::clamp(wins->get<double>(),0.0,1000000.0));
             out->rankedLosses=int(std::clamp(losses->get<double>(),0.0,1000000.0));
             out->hasRankedRecord=1;
@@ -657,6 +696,50 @@ extern "C" int Bt4Discovery_TagCounts(uint64_t content,int out[3]){
     for(int i=0;i<3;++i)out[i]=d.tagCounts[i];return d.tagCountsKnown;
 }
 extern "C" void Port_RankedSearch(int selected){std::lock_guard<std::mutex> g(lock);rankedNext=selected!=0;}
+extern "C" void Port_RankedSetFighter(int fighter){
+    std::lock_guard<std::mutex> g(lock);rankedFighterNext=fighter;
+}
+extern "C" int Port_RankedQueuedPicks(int picks[2]){
+    std::lock_guard<std::mutex> g(lock);
+    if(!d.ranked||!d.on||!picks||!d.descriptor.is_object())return 0;
+    const auto values=d.descriptor.find("ranked_picks");
+    if(values==d.descriptor.end()||!values->is_array()||values->size()!=2)return 0;
+    for(int i=0;i<2;i++){
+        if(!(*values)[i].is_number_integer())return 0;
+        const auto id=(*values)[i].get<int>();
+        if(id<0||id>=250||(id>=161&&id<=164))return 0;
+        picks[i]=id;
+    }
+    return 1;
+}
+extern "C" void Port_RankedSearchFilter(int points,int localRegion){
+    std::lock_guard<std::mutex> guard(lock);
+    rankedPointsFilter=std::clamp(points,0,2);
+    rankedRegionOnly=localRegion!=0;
+}
+extern "C" int Port_RankedRematchRounds(void){return rankedRound.load();}
+extern "C" int Port_RankedPrepareRematch(void){
+    std::lock_guard<std::mutex> guard(lock);
+    if(!d.ranked||rankedRound<1||rankedRound>=3)return 0;
+    rankedRematchNext=text(d.descriptor,"generation");
+    return !rankedRematchNext.empty();
+}
+extern "C" void Port_MatchChatLog(const char *local,const char *rival,const char *line){
+    std::string match;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        if(!d.on||(!d.ranked&&!d.quick))return;
+        match=text(d.descriptor,d.ranked?"generation":"code");
+    }
+    Bt4MatchChat_Log(match.c_str(),local,rival,line);
+}
+extern "C" void Port_MatchChatCheck(const char *player){
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        if(!d.on||(!d.ranked&&!d.quick))return;
+    }
+    Bt4MatchChat_Check(player);
+}
 extern "C" int Port_RankedActive(void){return rankedActive.load();}
 extern "C" int Port_RankedRivalPoints(const char *name){
     if(!name||!*name)return -1;
@@ -750,6 +833,36 @@ static bool diosTubeRecording() {
            project.rfind("https://bt4-online-diostube-preview.", 0) == 0;
 }
 
+extern "C" int Port_RankedTakePerformanceCancel(void){
+    std::lock_guard<std::mutex> guard(lock);
+    const bool cancelled=d.performanceCancel;
+    d.performanceCancel=false;
+    return cancelled;
+}
+
+static void rankedPerformance(Uint64 now,unsigned tick){
+    if(rankedRound<1||d.performanceDone)return;
+    if(!d.performanceStart){
+        d.performanceStart=d.performanceWindow=now;
+        d.performanceTick=tick;
+        return;
+    }
+    if(now-d.performanceStart>45000){d.performanceDone=true;return;}
+    const Uint64 interval=now-d.performanceWindow;
+    if(interval>=2500&&now-d.performanceStart<=31000){
+        const unsigned frames=tick-d.performanceTick;
+        if(Uint64(frames)*10000 < interval*595)d.performanceLowMs+=unsigned(interval);
+        else d.performanceLowMs=0;
+        d.performanceWindow=now;
+        d.performanceTick=tick;
+    }
+    if(d.performanceLowMs<25000||d.performanceRequest||now<d.performanceNext)return;
+    const unsigned id=++serial;
+    if(rpc("ranked_performance",{{"match",text(d.descriptor,"generation")}},id))
+        d.performanceRequest=id;
+    d.performanceNext=now+2200;
+}
+
 extern "C" void Port_RankedObserve(int battleState,int bits,unsigned tick,unsigned confirmed,int resimulating,int localConcession){
     std::lock_guard<std::mutex> g(lock);
     if(!d.on||!d.ranked||resimulating||!d.descriptor.is_object())return;
@@ -773,6 +886,7 @@ extern "C" void Port_RankedObserve(int battleState,int bits,unsigned tick,unsign
             watchFight();
             if(diosTubeRecording())beginClip();
         }
+        rankedPerformance(now,tick);
         d.sawFight=true;d.outcomeBits=0;return;
     }
     if(!d.sawFight||battleState<4||battleState>6||!(bits&15)){d.outcomeBits=0;return;}
@@ -791,6 +905,10 @@ extern "C" void Port_RankedObserve(int battleState,int bits,unsigned tick,unsign
              d.content.c_str(),text(d.profile,"ruleset").c_str(),winner);
     UpdSha256_Hex(canonical,strlen(canonical),digest);
     d.report={{"match",text(d.descriptor,"generation")},{"outcome",winner},{"digest",digest}};
+    int skill[2][3] = {};
+    BattleReplay_RankedSkill(skill);
+    d.report["skill"] = Dj::array({Dj::array({skill[0][0],skill[0][1],skill[0][2]}),
+                                   Dj::array({skill[1][0],skill[1][1],skill[1][2]})});
     if(winner<2 && diosTubeRecording() && diosUploads.size()<4){
         auto replay=rankedReplayRecord(text(d.descriptor,"generation"));
         if(!replay.is_null()){
@@ -995,11 +1113,16 @@ bool decodeDiosReplay(const Dj &body) {
 }
 Bt4RankedView rankedView={};
 std::array<Bt4RankedEntry,100> rankedEntries={};int rankedTotal=0;
+int rankedTopFighter=-1;
+bool rankedMasteryAvailable=false;
+bool rankedMasteryRatingsReady=false;
+std::array<int,250> rankedMasteryRatings;
 unsigned rankedStatusRequest=0,rankedTopRequest=0,nicknameRequest=0,rankedSerial=800000;
 Uint64 nextRankedStatus=0,nextRankedTop=0,rankedStatusDeadline=0,rankedTopDeadline=0,nicknameDeadline=0;
 Uint64 nextNicknameCheck=0;
 int nicknameState=BT4_NICKNAME_LOADING;
-std::string nickname,profileProject;
+std::string nickname,profileProject,banReason;
+unsigned profileAccountGeneration=0;
 unsigned cardRequest=0;
 Uint64 cardDeadline=0;
 int cardState=0;
@@ -1027,8 +1150,10 @@ unsigned directoryRequest=0;
 Uint64 directoryDeadline=0,nextDirectory=0;
 void profileRoute(){
     const char *project=Bt4Signal_Project();
-    if(profileProject==project)return;
+    const auto account=Bt4Signal_AccountGeneration();
+    if(profileProject==project&&profileAccountGeneration==account)return;
     profileProject=project;
+    profileAccountGeneration=account;
     diosRequest=diosLikeRequest=0;
     diosCatalog={};diosNext=0;
     diosFetchRequest=0;diosFetchState=0;diosFetchId.clear();
@@ -1044,7 +1169,7 @@ void profileRoute(){
     rankedView.nextReset[0]=0;
     rankedRocksAvailable=false;
     rankedView.season[0]=0;
-    nicknameState=BT4_NICKNAME_LOADING;nickname.clear();
+    nicknameState=BT4_NICKNAME_LOADING;nickname.clear();banReason.clear();rankedView.rankedV2=0;
     nextNicknameCheck=0;
 }
 unsigned profileRequest(const char *op,const char *args){
@@ -1150,6 +1275,9 @@ void profilePump(Uint64 now){
             if(state=="ready"){
                 nickname=text(*body,"name");
                 nicknameState=!nickname.empty()&&nickname.size()<=19?BT4_NICKNAME_READY:BT4_NICKNAME_UNAVAILABLE;
+            }else if(state=="banned"||error=="ACCOUNT_BANNED"){
+                banReason=text(*body,"reason");
+                nicknameState=BT4_NICKNAME_BANNED;
             }else if(state=="required")nicknameState=BT4_NICKNAME_REQUIRED;
             else if(state=="optional")nicknameState=BT4_NICKNAME_OPTIONAL;
             else if(state=="disabled"||(error=="BAD_REQUEST"&&nicknameState==BT4_NICKNAME_LOADING))nicknameState=BT4_NICKNAME_DISABLED;
@@ -1172,7 +1300,18 @@ void profilePump(Uint64 now){
             rankedView.rating=(int)std::min(100000u,number(*body,"rating"));
             rankedView.wins=(int)std::min(100000u,number(*body,"wins"));
             rankedView.losses=(int)std::min(100000u,number(*body,"losses"));
-            rankedView.streakScoring=text(*body,"scoring")=="streak";
+            rankedView.rankedV2=text(*body,"scoring")=="ranked_v2";
+            rankedMasteryAvailable=jsonFlag(*body,"mastery");
+            auto mastery=body->find("fighter_mastery");
+            rankedMasteryRatingsReady=mastery!=body->end() && mastery->is_object();
+            if(rankedMasteryRatingsReady){
+                for(unsigned fighter=0;fighter<rankedMasteryRatings.size();++fighter){
+                    const auto value=mastery->find(std::to_string(fighter));
+                    rankedMasteryRatings[fighter]=value!=mastery->end() && value->is_number_integer()
+                        ? std::clamp(value->get<int>(),0,100000) : 1000;
+                }
+            }
+            rankedView.streakScoring=rankedView.rankedV2||text(*body,"scoring")=="streak";
             rankedView.streakWins=(int)std::min(100000u,number(*body,"streak_wins"));
             rankedView.streakPoints=(int)std::min(100000u,number(*body,"streak_points"));
             rankedView.forfeitPenalty=(int)std::min(100u,number(*body,"forfeit_penalty"));
@@ -1187,7 +1326,8 @@ void profilePump(Uint64 now){
             const std::string season=text(*body,"season");
             if(!season.empty()&&rankedView.season[0]&&season!=rankedView.season){nextRankedStatus=nextRankedTop=0;continue;}
             auto entries=body->find("entries");
-            if(entries==body->end()||!entries->is_array()){
+            if(entries==body->end()||!entries->is_array()||
+               (rankedTopFighter>=0&&(!body->contains("fighter")||number(*body,"fighter")!=(unsigned)rankedTopFighter))){
                 if(rankedView.topState==0)rankedView.topState=-1;
                 nextRankedTop=now+15000;
                 continue;
@@ -1336,6 +1476,7 @@ extern "C" void Port_ProfileCardRequest(const Bt4ProfileCard *card){
         args["card"]={{"name_color",card->nameColor},{"background",card->background},{"decoration",card->decoration}};
         if(card->hasNameRgb)args["card"]["name_rgb"]=card->nameRgb;
         if(card->hasBannerRgb)args["card"]["banner_rgb"]=card->bannerRgb;
+        if(card->countryChanged)args["card"]["country"]=card->country;
     }
     cardRequest=profileRequest(card?"profile_card_save":"profile_card_get",args.dump().c_str());
     cardDeadline=SDL_GetTicks()+20000;
@@ -1511,6 +1652,22 @@ extern "C" void Port_RankedPage(int direction){
     else rankedView.page=0;
     rankedPage();
 }
+extern "C" int Port_RankedMasteryAvailable(void){
+    std::lock_guard<std::mutex> guard(rankedLock);
+    return rankedMasteryAvailable;
+}
+extern "C" int Port_RankedMasteryRating(int fighter){
+    std::lock_guard<std::mutex> guard(rankedLock);
+    return rankedMasteryRatingsReady && rankedView.state==1 &&
+           fighter>=0 && (unsigned)fighter<rankedMasteryRatings.size() ? rankedMasteryRatings[fighter] : -1;
+}
+extern "C" void Port_RankedTopFighter(int fighter){
+    std::lock_guard<std::mutex> guard(rankedLock);
+    if(rankedTopFighter==fighter)return;
+    rankedTopFighter=fighter;
+    rankedTopRequest=0;nextRankedTop=0;rankedView.page=0;rankedView.topState=0;
+    rankedTotal=0;rankedEntries={};rankedPage();
+}
 extern "C" void Port_RankedRefresh(int refreshStatus){
     std::lock_guard<std::mutex> guard(rankedLock);
     Uint64 now=SDL_GetTicks();
@@ -1522,7 +1679,9 @@ extern "C" void Port_RankedRefresh(int refreshStatus){
         if(!rankedStatusRequest)rankedView.state=-1;
     }
     if(!rankedTopRequest&&now>=nextRankedTop){
-        rankedTopRequest=profileRequest("ranked_top",args);
+        char filtered[64];
+        snprintf(filtered,sizeof(filtered),"{\"ruleset\":\"solo\",\"fighter\":%d}",rankedTopFighter);
+        rankedTopRequest=profileRequest("ranked_top",rankedTopFighter>=0?filtered:args);
         nextRankedTop=now+(rankedTopRequest?TopInterval:15000);rankedTopDeadline=now+ProfileTimeout;
         if(!rankedTopRequest&&rankedView.topState==0)rankedView.topState=-1;
     }
@@ -1556,7 +1715,11 @@ extern "C" int Port_OnlineNicknameView(char name[20]){
         if(!nicknameRequest){nicknameState=BT4_NICKNAME_UNAVAILABLE;nextNicknameCheck=now+15000;}
     }
     if(name)snprintf(name,20,"%s",nickname.c_str());
-    return nicknameState;
+    return Bt4Signal_Ban(nullptr,0)?BT4_NICKNAME_BANNED:nicknameState;
+}
+extern "C" void Port_OnlineBanReason(char *out,unsigned size){
+    std::lock_guard<std::mutex> guard(rankedLock);
+    if(size&&!Bt4Signal_Ban(out,size))snprintf(out,size,"%s",banReason.c_str());
 }
 extern "C" int Port_OnlineNicknameSubmit(const char *name){
     std::lock_guard<std::mutex> guard(rankedLock);

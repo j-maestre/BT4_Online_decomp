@@ -1,4 +1,9 @@
 #include "common.h"
+#ifdef PORT
+extern void Ps_SelectionOwner36(s32,s32,s32,const char*,f32,f32);
+extern s32 Port_NetSession(void);
+extern const char *Port_NetName(s32);
+#endif
 #include "menu/menu_d.h"
 #include "sys/common.h"
 #include "sys/pad.h"
@@ -16,6 +21,8 @@ extern s32 ChrGrid_Random(const void *, s32, s32, s32 (*)(s32, s32), s32 *);
 #define STGGRID_COLS 6
 #define STGGRID_ID_LOCKED 0x24
 #define STGGRID_ID_EMPTY 0x25
+static s32 sSingleHp35;
+extern s32 PortHealth35_Editor(s32,s32,s32,s32);
 static s32 sPortStagesAdded; /* this stage select shows stages from outside the disc */
 static s32 sPortSongsAdded;  /* ... and its music list songs from outside the disc */
 static s32 sPortSongNameHidden, sPortStageNameHidden;
@@ -53,6 +60,7 @@ extern void Bt4Costume_AttachCaption(MFlash *flash, MFlashRef *ref, s32 chara, s
 extern void TextBox_Init(MTextBox *box, void *text, u32 preset);
 extern void TextBox_SetUnk80(MTextBox *box, s32 value);
 extern void TextBox_AttachLine(MFlash *flash, MFlashRef *ref, s32 x, s32 y, s32 line, MTextBox *box);
+extern void TextBox_AttachString(MFlash *flash, MFlashRef *ref, s32 x, s32 y, u16 *text, MTextBox *box);
 extern void Flash_ClipSetOffset(MFlash *flash, MFlashRef *ref, s32 x, s32 y);
 extern void IconWin_SetIcon(s32 icon);
 extern s32 ChrGrid_IsSelectable(MChrCell *cells, s32 index);
@@ -94,6 +102,165 @@ extern void ItemHelp_Term(void);
 extern void ItemHelp_Draw(s32 arg);
 
 /* The six chips of the stage reel show the cursor's row of the stage grid. */
+#ifdef PORT
+#include "menu/port_mods.h"
+/* PC: the costume code of a side that picked a new fighter from the mod grid (square), 0 = it did not. */
+static s32 gPortSelSkin[2];
+
+/* The CUSTOM tile (MCHR_ZW): Z Warriors' custom characters in the reel, seven to a row, up and down for more; one with
+   forms opens into them (its base first). Warriors that are only another's form are not listed apart. */
+#define PORT_ST_ZW 0x40     /* (a side's state: in the custom characters' reel) */
+#define PORT_ST_ZWFORM 0x41 /* (in one's forms) */
+#include "../../port/include/zw_limits.h"
+#define PORT_ZW_MAX PORT_ZW_ROSTER_LIMIT
+extern s32 Port_SkinIsWarrior(s32 skin);
+extern s32 Port_SkinChara(s32 skin);
+extern s32 Port_SkinForms(s32 skin, s32 *out);
+#include "port_zw_roots.inc"
+extern s32 Port_ZwCustomChip(void *out, s32 max);
+extern s32 Port_ModChip(s32 i, void *out, s32 max);
+extern s32 Port_ModChipReel(s32 i, void *out, s32 max);
+extern s32 Port_SkinCostumes(s32 skin);
+static s32 sZwSel[2] = {-1, -1}; /* the warrior chosen in the reel (its capsules and costume next), -1 none */
+static s32 sZwFrom[2], sZwClip[2]; /* (the reel's state and clip to go back to)) */
+static u16 sZwTileName[2][24];     /* the tile's name lines */
+static s32 sZwSkin[PORT_ZW_MAX];      /* each listed warrior's skin */
+static s32 sZwForm[PORT_ZW_MAX][5];   /* its forms' skins, its own first */
+static s32 sZwForms[PORT_ZW_MAX];
+static s32 sZwCount;
+static u8 *sZwChip[PORT_ZW_MAX + 1];  /* chips: each warrior's (by its place), the last the tile's */
+static u8 sZwChipTried[PORT_ZW_MAX];
+static s32 sZwRow[2], sZwCol[2], sZwPick[2];
+
+static void PortZw_SelFree(void) {
+    s32 i;
+
+    for (i = 0; i <= PORT_ZW_MAX; i++) {
+        if (sZwChip[i] != NULL) Heap_Free(sZwChip[i]);
+        sZwChip[i] = NULL;
+    }
+    memset(sZwChipTried, 0, sizeof(sZwChipTried));
+}
+
+static void PortZw_SelLoad(void) {
+    s32 i;
+
+    PortZw_SelFree();
+    sZwCount = PortZw_ListWarriors(sZwSkin, PORT_ZW_MAX);
+    for (i = 0; i < sZwCount; i++) {
+        sZwForm[i][0] = sZwSkin[i];
+        sZwForms[i] = 1 + Port_SkinForms(sZwSkin[i], &sZwForm[i][1]);
+    }
+    {
+        u8 *res = Heap_Alloc(0x1600, 0x40, 0, 2);
+
+        if (res != NULL && Port_ZwCustomChip(res, 0x1600) > 0) {
+            Res_RelocateOffsets((void *)&res, res, res);
+            sZwChip[PORT_ZW_MAX] = res;
+        } else if (res != NULL) {
+            Heap_Free(res);
+        }
+    }
+}
+
+/* A skin's chip in the reel (NULL: its fighter's). */
+static u8 *PortZw_ChipTex(s32 skin) {
+    u8 *res;
+
+    if (skin < 0 || skin >= PORT_ZW_MAX) return NULL;
+    if (!sZwChipTried[skin]) {
+        sZwChipTried[skin] = 1;
+        res = Heap_Alloc(0x1600, 0x40, 0, 2);
+        if (res != NULL && Port_ModChipReel(Port_SkinMod(skin), res, 0x1600) > 0) {
+            Res_RelocateOffsets((void *)&res, res, res);
+            sZwChip[skin] = res;
+        } else if (res != NULL) {
+            Heap_Free(res);
+        }
+    }
+    return sZwChip[skin] != NULL ? ((MTexRes *)sZwChip[skin])->tex : NULL;
+}
+
+/* The reel's seven chips: a row of the custom characters (forms 0), or the forms of the one under the cursor (1). */
+static void PortZw_SetChips(s32 side, s32 forms) {
+    s32 slot[7] = { 8, 11, 12, 13, 14, 15, 16 };
+    s32 i, at = sZwRow[side] * 7 + sZwCol[side];
+
+    for (i = 0; i < 7; i++) {
+        s32 skin = -1, id = MCHR_EMPTY;
+        MTexRes *res;
+        u8 *t;
+
+        if (forms) {
+            if (at < sZwCount && i < sZwForms[at]) {
+                skin = sZwForm[at][i];
+            }
+        } else if (sZwRow[side] * 7 + i < sZwCount) {
+            skin = sZwSkin[sZwRow[side] * 7 + i];
+        }
+        if (skin >= 0) {
+            id = Port_SkinChara(skin);
+            id = id >= 0 && id < 250 && (id < MCHR_RANDOM || id > MCHR_EMPTY) ? id : 0;
+        }
+        gCharSel->side[side]->prevChip[i] = gCharSel->side[side]->chip[i];
+        gCharSel->side[side]->chip[i] = id;
+        res = (MTexRes *)MPACK_AT(gCharSel->chipPack, id + 1);
+        t = skin >= 0 ? PortZw_ChipTex(skin) : NULL;
+        gCharSel->sideTex[side][18 + i] = gCharSel->sideTex[side][slot[i]];
+        if (skin >= 0 && t == NULL) {
+            res = (MTexRes *)MPACK_AT(gCharSel->chipPack, MCHR_CUSTOM + 1);
+        }
+        gCharSel->sideTex[side][slot[i]] = t != NULL ? t : res->tex;
+    }
+}
+
+/* The cursor's warrior (or form) on the portrait and the names. */
+static void PortZw_Hover(s32 side, s32 forms) {
+    s32 at = sZwRow[side] * 7 + sZwCol[side];
+    s32 skin;
+
+    if (at >= sZwCount) {
+        return;
+    }
+    skin = forms ? sZwForm[at][sZwPick[side] < sZwForms[at] ? sZwPick[side] : 0] : sZwSkin[at];
+    gPortSelSkin[side] = PORT_SKIN_CODE(skin, 0);
+    gCharSel->side[side]->chara = gCharSel->side[side]->chip[forms ? sZwPick[side] : sZwCol[side]];
+    CharSel_RequestFace(side);
+}
+
+/* Whether a side's grid cursor is on the CUSTOM tile. */
+static s32 PortZw_OnTile(s32 side) {
+    CharSelSide *sd = gCharSel->side[side];
+
+    return gCharSel->cells[side] != NULL && gCharSel->cells[side][sd->col + sd->row * 7].id == MCHR_ZW;
+}
+
+/* The tile's name lines (as the name boxes take them). */
+static u16 *PortZw_TileName(s32 side, s32 which) {
+    static char *say[2] = {"Custom Characters", "Z Warriors"};
+    u16 *dst = sZwTileName[which & 1];
+    char *src = say[which & 1];
+    s32 n = 0;
+
+    if (gCharSel->nameText != NULL && *(u16 *)MPACK_AT(gCharSel->nameText, 1) == 0xFEFF) {
+        dst[n++] = 0xFEFF;
+    }
+    for (; *src != 0 && n < 23; src++) {
+        dst[n++] = (u8)*src;
+    }
+    dst[n] = 0;
+    (void)side;
+    return sZwTileName[which & 1];
+}
+
+/* The number of custom characters in a row of the reel. */
+static s32 PortZw_RowLen(s32 row) {
+    s32 n = sZwCount - row * 7;
+
+    return n < 0 ? 0 : n > 7 ? 7 : n;
+}
+#endif
+
 void CharSel_SetStageChips(void) {
     s32 slot[6] = { 8, 11, 12, 13, 14, 15 };
     s32 i;
@@ -139,12 +306,24 @@ void CharSel_SetRowChips(s32 side) {
     for (i = 0; i < 7; i++) {
         s32 id = gCharSel->cells[side][i + gCharSel->side[side]->row * 7].id;
         MTexRes *res;
+#ifdef PORT
+        s32 zw = id == MCHR_ZW;
+
+        if (zw) { /* (the CUSTOM tile: its own chip; the game sees the custom marker's portrait and name) */
+            id = MCHR_CUSTOM;
+        }
+#endif
 
         gCharSel->side[side]->prevChip[i] = gCharSel->side[side]->chip[i];
         gCharSel->side[side]->chip[i] = id;
         res = (MTexRes *)MPACK_AT(gCharSel->chipPack, id + 1);
         gCharSel->sideTex[side][18 + i] = gCharSel->sideTex[side][slot[i]];
         gCharSel->sideTex[side][slot[i]] = res->tex;
+#ifdef PORT
+        if (zw && sZwChip[PORT_ZW_MAX] != NULL) {
+            gCharSel->sideTex[side][slot[i]] = ((MTexRes *)sZwChip[PORT_ZW_MAX])->tex;
+        }
+#endif
     }
 }
 
@@ -228,7 +407,13 @@ void CharSel_UpdateFaceLoad(void) {
         break;
     case CHARSEL_LOAD_REQUEST:
         File_CancelRequests();
+#ifdef PORT
+        File_Request(gCharSel->side[gCharSel->faceSide]->state == CHARSEL_ST_GRID && PortZw_OnTile(gCharSel->faceSide) && sZwCount > 0
+                         ? Port_SkinFile(Port_SkinChara(sZwSkin[0]), PORT_SKIN_CODE(sZwSkin[0], 0), 10, 0)
+                         : Port_SkinFile(gCharSel->side[gCharSel->faceSide]->chara, gPortSelSkin[gCharSel->faceSide], 10, 0),
+#else
         File_Request(gCharSel->side[gCharSel->faceSide]->chara + CHARSEL_FACE_FILE,
+#endif
                      gCharSel->faceFile[gCharSel->faceSide], 0x16800);
         gCharSel->faceState = CHARSEL_LOAD_READ;
         break;
@@ -408,7 +593,19 @@ void CharSel_Init(s32 section) {
     s32 stageRows;
     void *data;
 
+#ifdef PORT
+    {
+        extern int Port_NetPrepareWarriors(void);
+        if (!Port_NetPrepareWarriors()) return;
+    }
+#endif
+#ifdef PORT
+    if ((gProgress->mode == 0x2D ? gMenuArc6 : gMenuArc5) == NULL) return;
+#endif
     gCharSel = Heap_Alloc(sizeof(CharSel), 0x20, 0, 2);
+#ifdef PORT
+    if (gCharSel == NULL) return;
+#endif
     memset(gCharSel, 0, sizeof(CharSel));
     if (gProgress->mode == 0x2D) {
         gCharSel->pack = (u32 *)MPACK_AT(gMenuArc6, section);
@@ -417,9 +614,19 @@ void CharSel_Init(s32 section) {
         gCharSel->pack = (u32 *)MPACK_AT(gMenuArc5, section);
         gCharSel->res = Sprite_Unpack(gCharSel->pack, NULL, NULL);
     }
+#ifdef PORT
+    if (gCharSel->res == NULL) {
+        Heap_Free(gCharSel);
+        gCharSel = NULL;
+        return;
+    }
+#endif
     if (gProgress->mode == 0x2D) {
         CSPROG->players = 0;
     }
+#ifdef PORT
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_RANKED_PICKS_TEST")) CSPROG->players = 1;
+#endif
 
     CS_RES(gCharSel->res, 47);
     gCharSel->tex[0] = MTEX(res, 0);
@@ -705,6 +912,39 @@ void CharSel_Init(s32 section) {
                       &gCharSel->customCount[i], gCharSel->custom[i]);
         gCharSel->masterCount[i] = gCharSel->cellCount[i];
         gCharSel->cells[i] = gCharSel->grid[i];
+#ifdef PORT
+        extern s32 Port_NetSession(void), Port_TagNetwork(void), PortZw_NetActive(void);
+        s32 customRoster = !Port_TagNetwork() && (!Port_NetSession() || PortZw_NetActive());
+        if (i == 0 && customRoster) {
+            PortZw_SelLoad();
+        }
+        gPortSelSkin[i] = 0;
+        sZwSel[i] = -1;
+        if (customRoster && sZwCount > 0 && gCharSel->cellCount[i] > 0) { /* the CUSTOM tile: in the first empty place after the game's
+                                                             own markers, else a row of its own */
+            s32 c, at = -1;
+
+            for (c = 0; c < gCharSel->cellCount[i]; c++) {
+                if (gCharSel->grid[i][c].id == MCHR_EMPTY) {
+                    at = c;
+                    break;
+                }
+            }
+            if (at < 0 && gCharSel->cellCount[i] + 7 <= MCHR_CELL_MAX) {
+                at = gCharSel->cellCount[i];
+                for (c = 0; c < 7; c++) {
+                    gCharSel->grid[i][at + c].id = MCHR_EMPTY;
+                    gCharSel->grid[i][at + c].formCount = 0;
+                }
+                gCharSel->cellCount[i] += 7;
+                gCharSel->masterCount[i] = gCharSel->cellCount[i];
+            }
+            if (at >= 0) {
+                gCharSel->grid[i][at].id = MCHR_ZW;
+                gCharSel->grid[i][at].formCount = 0;
+            }
+        }
+#endif
         gCharSel->rows[i] = gCharSel->masterCount[i] / cols;
         if (gCharSel->masterCount[i] % cols != 0) {
             gCharSel->rows[i]++;
@@ -739,7 +979,12 @@ void CharSel_Init(s32 section) {
 #ifdef PORT
         gCharSel->side[i]->randomRevealFrames = 0;
 #endif
-        if (!ChrGrid_IsSelectable(gCharSel->cells[i], gCharSel->side[i]->col + gCharSel->side[i]->row * 7)) {
+        if (
+#ifdef PORT
+            (u32)gCharSel->side[i]->row >= (u32)gCharSel->rows[i] ||
+            (u32)gCharSel->side[i]->col >= MCHR_COLS ||
+#endif
+            !ChrGrid_IsSelectable(gCharSel->cells[i], gCharSel->side[i]->col + gCharSel->side[i]->row * 7)) {
             memset(gCharSel->side[i], 0, 0x30);
             gCharSel->side[i]->col = i;
             CSPROG->side[i].pick = *(CharSelPick *)gCharSel->side[i];
@@ -814,6 +1059,7 @@ void CharSel_Term(void) {
     s32 i;
 
 #ifdef PORT
+    PortZw_SelFree();
     gUiNameIdx = -1; /* drop the port's name overlays */
     gUiSongIdx = -1;
 #endif
@@ -944,9 +1190,33 @@ void CharSel_Draw(void) {
 #endif
         Flash_ClipSetFlags(f, &ref, 0x80, (u8)gCharSel->faceMask);
         Flash_FindLabel(f, NULL, i ? "mc_name_text_r" : "mc_name_text_l", &ref);
-        TextBox_AttachLine(f, &ref, 0, 0, gCharSel->side[i]->chara, &gCharSel->nameBox[i]);
+#ifdef PORT
+        if (gCharSel->side[i]->state == CHARSEL_ST_GRID && PortZw_OnTile(i)) {
+            TextBox_AttachString(f, &ref, 0, 0, PortZw_TileName(i, 0), &gCharSel->nameBox[i]);
+        } else {
+            u16 *name = PortMods_SkinName(gPortSelSkin[i], 0, i, gCharSel->nameText);
+            if (name != NULL) {
+                TextBox_AttachString(f, &ref, 0, 0, name, &gCharSel->nameBox[i]);
+            } else
+#endif
+            TextBox_AttachLine(f, &ref, 0, 0, gCharSel->side[i]->chara, &gCharSel->nameBox[i]);
+#ifdef PORT
+        }
+#endif
         Flash_FindLabel(f, NULL, i ? "mc_form_text_r" : "mc_form_text_l", &ref);
-        TextBox_AttachLine(f, &ref, 0, 0, gCharSel->side[i]->chara, &gCharSel->formBox[i]);
+#ifdef PORT
+        if (gCharSel->side[i]->state == CHARSEL_ST_GRID && PortZw_OnTile(i)) {
+            TextBox_AttachString(f, &ref, 0, 0, PortZw_TileName(i, 1), &gCharSel->formBox[i]);
+        } else {
+            u16 *form = PortMods_SkinName(gPortSelSkin[i], 1, i, gCharSel->formText);
+            if (form != NULL) {
+                TextBox_AttachString(f, &ref, 0, 0, form, &gCharSel->formBox[i]);
+            } else
+#endif
+            TextBox_AttachLine(f, &ref, 0, 0, gCharSel->side[i]->chara, &gCharSel->formBox[i]);
+#ifdef PORT
+        }
+#endif
     }
 
     uv.x0 = 0;
@@ -1185,7 +1455,8 @@ void CharSel_Draw(void) {
             Flash_FindLabel(f, NULL, "mc_color_name_text", &ref);
             if(gCharSel->side[i]->colorPlate>=0 && gCharSel->side[i]->colorPlate<gCharSel->colorCount[i]) {
                 u32 *row = *(u32 **)((u8 *)&gCharSel->costumeBox[i] + 4);
-                const u16 *label = (const u16 *)((u8 *)row + (row[1 + gCharSel->side[i]->colorPlate] & ~3u));
+                const u16 *label = Bt4Costume_IsGohanSaiyaman(gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate) ? NULL :
+                    (const u16 *)((u8 *)row + (row[1 + gCharSel->side[i]->colorPlate] & ~3u));
                 Bt4Costume_AttachCaption(f, &ref, gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate + 1, gCharSel->colorCount[i], label, &gCharSel->costumeBox[i]);
             } else {
                 /* Native TextBox_AttachLine also clears its callback for line -1. */
@@ -1348,7 +1619,54 @@ static s32 CharSel_PortLobbyHold(s32 pad) {
 }
 #endif
 
+#ifdef PORT
+static s32 CharSel_RankedPicks(s32 count) {
+    extern int Port_RankedQueuedPicks(int picks[2]);
+    s32 picks[2], cellIndex[2] = {-1, -1}, formIndex[2] = {0, 0}, side;
+    const char *fixture = getenv("BT4_RENDER_TEST") ? getenv("BT4_RANKED_PICKS_TEST") : NULL;
+    if (count != 2) return 0;
+    if (fixture) {
+        if (sscanf(fixture, "%d,%d", &picks[0], &picks[1]) != 2) return 0;
+    } else if (!Port_RankedQueuedPicks(picks)) return 0;
+    for (side = 0; side < 2; ++side) {
+        for (s32 n = 0; n < gCharSel->cellCount[side] && cellIndex[side] < 0; ++n) {
+            MChrCell *cell = &gCharSel->cells[side][n];
+            if (!ChrGrid_IsSelectable(gCharSel->cells[side], n)) continue;
+            if (!cell->formCount && cell->id == picks[side]) cellIndex[side] = n;
+            for (s32 f = 0; f < cell->formCount && f < 7; ++f) {
+                if (cell->form[f] == picks[side]) { cellIndex[side] = n; formIndex[side] = f; break; }
+            }
+        }
+        if (cellIndex[side] < 0) return 0;
+    }
+    for (side = 0; side < 2; ++side) {
+        CharSelSide *sel = gCharSel->side[side];
+        s32 n = cellIndex[side];
+        if (sel->state == CHARSEL_ST_GRID) {
+            CharSel_ClipGoto(side + 1, side, CHARSEL_CLIP_CHIP, "fl_off_start");
+            sel->row = n / MCHR_COLS; sel->col = n % MCHR_COLS;
+            sel->form = formIndex[side]; sel->customPlate = 0; sel->colorPlate = 0;
+            CharSel_SetRowChips(side);
+            sel->chara = gCharSel->cells[side][n].id;
+            CharSel_RequestFace(side);
+            CharSel_ClipGoto(side + 1, side, CHARSEL_CLIP_CHIP, "fl_on_start");
+        }
+    }
+    return 1;
+}
+#endif
+
 void CharSel_Input(s32 *running) {
+#ifdef PORT
+    {extern s32 Port_NetSession(void);
+     if(!Port_NetSession()){
+        if(sSingleHp35){if(PortHealth35_Editor(0,0,0,1))sSingleHp35=0;return;}
+        if((gCharSel->flags&CHARSEL_STAGE_PHASE)&&(gPad[0].gamePressed&PADG_SELECT)){
+            PortHealth35_Editor(0,1,1,0);sSingleHp35=1;return;
+        }
+     }}
+#endif
+
     s32 count = 0;
     s32 i;
     s32 j;
@@ -1358,6 +1676,34 @@ void CharSel_Input(s32 *running) {
     s32 r;
 
 #ifdef PORT
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TEST_DUEL") &&
+        (gCharSel->flash[0].flags & MFLASH_PAD) && (gCharSel->flags & CHARSEL_STARTED)) {
+        static unsigned tick;
+
+        if (tick++ == 0) {
+            fprintf(stderr, "BT4 Z Warriors: duel selector has %d warriors\n", sZwCount);
+        }
+        if (tick % 24 == 0 && sZwCount > 0) {
+            if (gCharSel->flags & CHARSEL_STAGE_PHASE) {
+                gPad[0].gamePressed = PADG_CROSS;
+            } else {
+                for (i = 0; i < CHARSEL_SIDES; ++i) {
+                    CharSelSide *side = gCharSel->side[i];
+                    if (side->state == CHARSEL_ST_GRID && !PortZw_OnTile(i)) {
+                        for (j = 0; j < gCharSel->cellCount[i]; ++j) {
+                            if (gCharSel->cells[i][j].id == MCHR_ZW) {
+                                side->row = j / MCHR_COLS;
+                                side->col = j % MCHR_COLS;
+                                CharSel_SetRowChips(i);
+                                break;
+                            }
+                        }
+                    }
+                    gPad[i].gamePressed = PADG_CROSS;
+                }
+            }
+        }
+    }
     if (getenv("BT4_RENDER_TEST") && getenv("BT4_FIGHTER_SELECTION_TEST") &&
         (gCharSel->flash[0].flags & MFLASH_PAD) && (gCharSel->flags & CHARSEL_STARTED)) {
         static int frame, positioned;
@@ -1403,6 +1749,18 @@ void CharSel_Input(s32 *running) {
                 gPad[0].gamePressed = PADG_CROSS;
             }
         }
+    }
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_HP35_BATTLE_TEST")&&(gCharSel->flash[0].flags&MFLASH_PAD)){
+        static s32 hpBattleInputTick;
+        if(getenv("BT4_RADIAL36_DUEL")&&hpBattleInputTick==0){
+            /* Menu fixture selects Goku (End) on the real native reel; no battle
+             * identity, HP, Ki, stock, prerequisites or CPU input is changed. */
+            for(s32 j=0;j<gCharSel->masterCount[0];j++)if(gCharSel->cells[0][j].id==3){
+                gCharSel->side[0]->col=j%7;gCharSel->side[0]->row=j/7;CharSel_SetRowChips(0);
+                gCharSel->side[0]->chara=3;CharSel_RequestFace(0);break;
+            }
+        }
+        if(++hpBattleInputTick%25==0)gPad[0].gamePressed=PADG_CROSS;
     }
     /* Opt-in render regression: traverse the real training selector, then capture its map reel. */
     if (getenv("BT4_RENDER_TEST") && (getenv("BT4_MAP_SELECTOR_TEST") || getenv("BT4_COSTUME_SELECTOR_TEST"))) {
@@ -1638,12 +1996,42 @@ void CharSel_Input(s32 *running) {
             break;
         }
     } else {
+#ifdef PORT
+    const s32 rankedPicks = CharSel_RankedPicks(count);
+#endif
     for (i = 0; i < count; i++) {
+#ifdef PORT
+        if (rankedPicks) {
+            gPad[i].gameRepeat = 0;
+            gPad[i].gamePressed = PADG_CROSS;
+        }
+#endif
         if (gCharSel->side[CS_N ^ 1]->flags & CHARSEL_SIDE_ITEMS) {
             continue;
         }
         switch (CS_SIDE->state) {
         case CHARSEL_ST_GRID:
+#ifdef PORT
+            if (!PortZw_OnTile(CS_N)) {
+                gPortSelSkin[CS_N] = 0;
+            }
+            /* PC: the CUSTOM tile opens the custom characters' reel, as a fighter opens into its forms */
+            if ((gPad[i].gamePressed & 0x200) && CS_CELL.id == MCHR_ZW && sZwCount > 0) {
+                sZwRow[CS_N] = 0;
+                sZwCol[CS_N] = 0;
+                sZwPick[CS_N] = 0;
+                CS_SIDE->customCol = 0;
+                Flash_GotoLabel(CS_REEL, "fl_form", 1);
+                CS_SIDE->mask = 1;
+                CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_off_start");
+                CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CUSTOM_CHIP, "fl_on_start");
+                PortZw_SetChips(CS_N, 0);
+                PortZw_Hover(CS_N, 0);
+                CS_SIDE->state = PORT_ST_ZW;
+                Snd_PlaySe(2, 0x29);
+                break;
+            }
+#endif
             if (gPad[i].gameRepeat & 1) {
                 CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_off_start");
                 ChrGrid_MoveLeft(gCharSel->cells[CS_N], &CS_SIDE->col, CS_SIDE->row);
@@ -1840,7 +2228,7 @@ void CharSel_Input(s32 *running) {
                 Snd_PlaySe(1, 0);
             } else {
                     u32 pressed = gPad[i].gamePressed;
-    
+
                     if (CS_N == 0 ? (pressed & 2) : (pressed & 1)) {
                     /* towards the middle of the screen: look at the item set */
                     if (CS_SIDE->customPlate <= 0) {
@@ -1867,6 +2255,14 @@ void CharSel_Input(s32 *running) {
                 } else if (gPad[i].gamePressed & 0x400) {
                     Flash_GotoLabel(CS_PLATE, "fl_custom_cansel", 1);
                     CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_off_start");
+#ifdef PORT
+                    if (sZwSel[CS_N] >= 0) { /* (a custom character: back to the reel) */
+                        CharSel_ClipGoto(CS_N + 1, CS_N, sZwClip[CS_N], "fl_on_start");
+                        CS_SIDE->state = sZwFrom[CS_N];
+                        sZwSel[CS_N] = -1;
+                        PortZw_Hover(CS_N, CS_SIDE->state == PORT_ST_ZWFORM);
+                    } else
+#endif
                     if (CS_SIDE->flags & CHARSEL_SIDE_FORMS) {
                         CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_FORM_CHIP, "fl_on_start");
                         CS_SIDE->state = CHARSEL_ST_FORM;
@@ -1912,6 +2308,12 @@ void CharSel_Input(s32 *running) {
                     CS_SIDE->colorPlate = gCharSel->colorCount[CS_N] - 1;
                 }
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_COLOR_PLATE, "fl_on_start");
+#ifdef PORT
+                if (sZwSel[CS_N] >= 0) { /* (a custom character's costume: its portrait) */
+                    gPortSelSkin[CS_N] = PORT_SKIN_CODE(sZwSel[CS_N], CS_SIDE->colorPlate);
+                    CharSel_RequestFace(CS_N);
+                }
+#endif
                 Snd_PlaySe(1, 0);
             } else if (gPad[i].gameRepeat & 2) {
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_COLOR_PLATE, "fl_off_start");
@@ -1920,6 +2322,12 @@ void CharSel_Input(s32 *running) {
                     CS_SIDE->colorPlate = 0;
                 }
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_COLOR_PLATE, "fl_on_start");
+#ifdef PORT
+                if (sZwSel[CS_N] >= 0) {
+                    gPortSelSkin[CS_N] = PORT_SKIN_CODE(sZwSel[CS_N], CS_SIDE->colorPlate);
+                    CharSel_RequestFace(CS_N);
+                }
+#endif
                 Snd_PlaySe(1, 0);
             } else if (gPad[i].gamePressed & 0x200) {
                 CS_SIDE->mask = 0;
@@ -1989,6 +2397,21 @@ void CharSel_Input(s32 *running) {
                     }
                     CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_off_start");
                 }
+#ifdef PORT
+                if (sZwSel[CS_N] >= 0) { /* a custom character: it, in its costume, with the capsules chosen (the tile's sets) */
+                    s32 chara = Port_SkinChara(sZwSel[CS_N]);
+
+                    CS_SIDE->picked = chara >= 0 && chara < 250 && (chara < MCHR_RANDOM || chara > MCHR_EMPTY) ? chara : 0;
+                    CS_SIDE->chara = CS_SIDE->picked;
+                    CS_SIDE->colorPlate = PORT_SKIN_CODE(sZwSel[CS_N], CS_SIDE->colorPlate);
+                    gPortSelSkin[CS_N] = CS_SIDE->colorPlate;
+                    if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TEST_DUEL")) {
+                        fprintf(stderr, "BT4 Z Warriors: duel side %d picked custom fighter %d\n", CS_N, chara);
+                    }
+                    CharSel_ClipGoto(CS_N + 1, CS_N, sZwClip[CS_N], "fl_off_start");
+                    sZwSel[CS_N] = -1;
+                }
+#endif
                 CS_SIDE->state = CHARSEL_ST_DONE;
                 if (gCharSel->players != 1 && gCharSel->turn == 0) {
                     /* one pad: now choose for the other side */
@@ -2006,6 +2429,97 @@ void CharSel_Input(s32 *running) {
             }
             break;
 
+#ifdef PORT
+        case PORT_ST_ZW: /* the custom characters' reel */
+        case PORT_ST_ZWFORM: { /* one's forms */
+            s32 forms = CS_SIDE->state == PORT_ST_ZWFORM;
+            s32 at = sZwRow[CS_N] * 7 + sZwCol[CS_N];
+            s32 clip = forms ? CHARSEL_CLIP_FORM_CHIP : CHARSEL_CLIP_CUSTOM_CHIP;
+            s32 rows = (sZwCount + 6) / 7;
+
+            CS_SIDE->customCol = sZwCol[CS_N]; /* (the reel's cursor: the game's clip of the chip is found by these) */
+            CS_SIDE->form = sZwPick[CS_N];
+            if (gPad[i].gameRepeat & 3) { /* along the row (or the forms) */
+                s32 len = forms ? sZwForms[at] : PortZw_RowLen(sZwRow[CS_N]);
+                s32 *c = forms ? &sZwPick[CS_N] : &sZwCol[CS_N];
+
+                if (len > 1) {
+                    CharSel_ClipGoto(CS_N + 1, CS_N, clip, "fl_off_start");
+                    *c = (*c + ((gPad[i].gameRepeat & 1) ? len - 1 : 1)) % len;
+                    CS_SIDE->customCol = sZwCol[CS_N];
+                    CS_SIDE->form = sZwPick[CS_N];
+                    CharSel_ClipGoto(CS_N + 1, CS_N, clip, "fl_on_start");
+                    PortZw_Hover(CS_N, forms);
+                    Snd_PlaySe(2, 0);
+                }
+            } else if (!forms && (gPad[i].gameRepeat & 0xC) && rows > 1) { /* another row */
+                s32 up = (gPad[i].gameRepeat & 8) != 0;
+
+                Flash_GotoLabel(CS_REEL, up ? "fl_reel_down" : "fl_reel_up", 1);
+                CS_SIDE->mask = 1;
+                CharSel_ClipGoto(CS_N + 1, CS_N, clip, "fl_off_start");
+                sZwRow[CS_N] = (sZwRow[CS_N] + (up ? rows - 1 : 1)) % rows;
+                if (sZwCol[CS_N] >= PortZw_RowLen(sZwRow[CS_N])) {
+                    sZwCol[CS_N] = PortZw_RowLen(sZwRow[CS_N]) - 1;
+                }
+                CS_SIDE->customCol = sZwCol[CS_N];
+                CharSel_ClipGoto(CS_N + 1, CS_N, clip, "fl_on_start");
+                PortZw_SetChips(CS_N, 0);
+                PortZw_Hover(CS_N, 0);
+                Snd_PlaySe(2, up ? 2 : 1);
+            } else if (gPad[i].gamePressed & 0x200) {
+                if (!forms && at < sZwCount && sZwForms[at] > 1) { /* into its forms */
+                    sZwPick[CS_N] = 0;
+                    Flash_GotoLabel(CS_REEL, "fl_form", 1);
+                    CS_SIDE->mask = 1;
+                    CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CUSTOM_CHIP, "fl_off_start");
+                    CS_SIDE->form = 0;
+                    CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_FORM_CHIP, "fl_on_start");
+                    PortZw_SetChips(CS_N, 1);
+                    PortZw_Hover(CS_N, 1);
+                    CS_SIDE->state = PORT_ST_ZWFORM;
+                    Snd_PlaySe(2, 0x29);
+                } else if (at < sZwCount) { /* chosen: its capsules, then its costume, as the game does a fighter */
+                    s32 skin = forms ? sZwForm[at][sZwPick[CS_N] < sZwForms[at] ? sZwPick[CS_N] : 0] : sZwSkin[at];
+
+                    sZwSel[CS_N] = skin;
+                    sZwFrom[CS_N] = CS_SIDE->state;
+                    sZwClip[CS_N] = clip;
+                    CS_SIDE->flags &= ~(CHARSEL_SIDE_FORMS | CHARSEL_SIDE_CUSTOM);
+                    Flash_GotoLabel(CS_PLATE, "fl_custom_in", 1);
+                    CharSel_ClipGoto(CS_N + 1, CS_N, clip, "fl_ok");
+                    gCharSel->customRows[CS_N] = 4;
+                    if (!(CS_SIDE->customPlate < gCharSel->customRows[CS_N])) {
+                        CS_SIDE->customPlate = 0;
+                    }
+                    CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_on_start");
+                    gCharSel->colorCount[CS_N] = Port_SkinCostumes(skin);
+                    CS_SIDE->colorPlate = 0;
+                    CS_SIDE->state = CHARSEL_ST_ITEMSET;
+                    Snd_PlaySe(1, 1);
+                }
+            } else if (gPad[i].gamePressed & 0x400) { /* back: from the forms to the reel, from the reel to the grid */
+                Flash_GotoLabel(CS_REEL, "fl_form", 1);
+                CS_SIDE->mask = 1;
+                CharSel_ClipGoto(CS_N + 1, CS_N, clip, "fl_off_start");
+                if (forms) {
+                    CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CUSTOM_CHIP, "fl_on_start");
+                    PortZw_SetChips(CS_N, 0);
+                    PortZw_Hover(CS_N, 0);
+                    CS_SIDE->state = PORT_ST_ZW;
+                } else {
+                    CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_on_start");
+                    CharSel_SetRowChips(CS_N);
+                    gPortSelSkin[CS_N] = 0;
+                    CS_SIDE->chara = CS_SIDE->chip[CS_SIDE->col];
+                    CharSel_RequestFace(CS_N);
+                    CS_SIDE->state = CHARSEL_ST_GRID;
+                }
+                Snd_PlaySe(2, 0x29);
+            }
+            break;
+        }
+#endif
         case CHARSEL_ST_CUSTOM:
             if (gPad[i].gameRepeat & 1) {
                 CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CUSTOM_CHIP, "fl_off_start");
@@ -2116,6 +2630,16 @@ void CharSel_Input(s32 *running) {
                 gCharSel->flags |= CHARSEL_STAGE_PHASE;
                 gCharSel->stage->state = CHARSEL_ST_STAGE;
                 gCharSel->faceMask = 1;
+#ifdef PORT
+                if (rankedPicks && getenv("BT4_RENDER_TEST") && getenv("BT4_RANKED_PICKS_TEST")) {
+                    s32 a, b;
+                    const char *fixture = getenv("BT4_RANKED_PICKS_TEST");
+                    if (sscanf(fixture, "%d,%d", &a, &b) != 2) exit(5);
+                    fprintf(stderr, "ranked picks: %d versus %d; map selector opened\n",
+                            gCharSel->side[0]->picked, gCharSel->side[1]->picked);
+                    exit(gCharSel->side[0]->picked != a || gCharSel->side[1]->picked != b);
+                }
+#endif
             } else if (gPad[i].gamePressed & 0x400) {
                 Flash_GotoLabel(CS_REEL, "fl_in", 1);
                 CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_on_start");
@@ -2166,6 +2690,13 @@ s32 CharSel_Run(s32 section) {
     s32 i;
 
     CharSel_Init(section);
+#ifdef PORT
+    if (gCharSel == NULL) {
+        extern void Port_UiNotice(const char *);
+        Port_UiNotice("Could not load the character selector. Returning to the menu.");
+        return 0;
+    }
+#endif
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         Gfx_BeginFrame();
@@ -2178,6 +2709,15 @@ s32 CharSel_Run(s32 section) {
             CharSel_Update();
         }
         CharSel_Draw();
+#ifdef PORT
+        if(!(gCharSel->flags&CHARSEL_STAGE_PHASE)&&!sSingleHp35){
+            s32 first=gCharSel->players==1?0:gCharSel->turn,last=gCharSel->players==1?1:first;
+            for(s32 a=first;a<=last;a++)Ps_SelectionOwner36(a,0,
+                gCharSel->players==2||(gCharSel->players==0&&a==1)?-1:a,
+                Port_NetSession()?Port_NetName(a):"",gCharSel->players==1?a*256:0,gCharSel->players==1?(a+1)*256:512);
+        }
+        if(sSingleHp35)PortHealth35_Editor(0,0,0,2);
+#endif
         Font_FlushAll();
         ColorFade_Draw();
         Gfx_EndFrame(1);
@@ -2277,6 +2817,9 @@ s32 CharSel_Run(s32 section) {
             flag[1] = gSaveData->rule[4] ^ 1;
         }
         Battle_ClearWork();
+#ifdef PORT
+        {extern void PortHp35_Mode(s32);PortHp35_Mode(mode==0?0:-1);}
+#endif
         BattleSetup_SetRule(screenMode, mode, bgm, timeLimit, announcer, stage, unk10);
         switch (gCharSel->players) {
         case 0:

@@ -415,6 +415,23 @@ function rankedPair(f){const a=f.user('First'),b=f.user('Second');const args={..
     f.invoke(a,'ranked_queue',args);const r=f.invoke(b,'ranked_queue',args);
     f.invoke(a,'ranked_heartbeat',{match:r.generation});f.invoke(b,'ranked_heartbeat',{match:r.generation});
     const admitted=f.c.one('SELECT a,b FROM ranked_matches WHERE id=?',r.generation);return {...admitted,id:r.generation};}
+test('match found returns the same Ranked record as Profile in both queues, including newcomers', () => {
+    for (const operation of ['queue', 'ranked_queue']) {
+        const f = fixture(), veteran = f.user('Veteran'), newcomer = f.user('Newcomer');
+        f.c.run("INSERT INTO ranked_players VALUES(?,'solo','Veteran',1000,18,7)", veteran);
+        const args = {...profile, ruleset:'solo'};
+        assert.equal(f.invoke(veteran, operation, args).state, 'waiting');
+        const room = f.invoke(newcomer, operation, args);
+        assert.equal(room.members.length, 2);
+        for (const [user, name] of [[veteran, 'Veteran'], [newcomer, 'Newcomer']]) {
+            const member = room.members.find(row => row.name === name);
+            const record = f.invoke(user, 'ranked_status');
+            assert.deepEqual([member.wins, member.losses], [record.wins, record.losses]);
+            assert.deepEqual([member.wins, member.losses], user === veteran ? [18,7] : [0,0]);
+        }
+        assert.equal(room.members.find(row => row.name === 'Veteran').rating, operation === 'ranked_queue' ? 1000 : undefined);
+    }
+});
 test('ranked matchmaking leaves a veteran waiting and matches the closest rating first',()=>{
     const f=fixture(),veteran=f.user('Veteran'),eligible=f.user('Eligible'),closest=f.user('Closest'),newcomer=f.user('Newcomer');
     const args={...profile,ruleset:'solo'};
@@ -446,7 +463,7 @@ test('ranked rooms return the rating and record of the two competitors only',()=
     const observer=f.user('Observer');
     const casual=f.invoke(observer,'create',profile);
     assert.equal(casual.members[0].rating,undefined);
-    assert.equal(casual.members[0].wins,undefined);
+    assert.deepEqual([casual.members[0].wins,casual.members[0].losses],[0,0]);
     assert.equal(room.generation,id);
 });
 test('a quitter loses points, the connected player gains, and repeated settlement is idempotent',()=>{
@@ -583,4 +600,31 @@ test('streak draws preserve the streak and older admitted games settle under Elo
     assert.equal(finishRanked(f,a,b,a).result.delta,13);
     assert.equal(finishRanked(f,a,b,null).result.delta,0);
     assert.equal(f.invoke(a,'ranked_status').streak_wins,1);
+});
+
+test('both costume grants stay with their respective accounts and are advertised to spectators', () => {
+    const f = fixture();
+    const owner = f.user('CostumeOwner');
+    const rival = f.user('CostumeRival');
+    const viewer = f.user('CostumeViewer');
+    const costume = 'gohan-black-saiyaman';
+    const rivalCostume = 'videl-great-saiyawoman';
+    assert.throws(() => f.c.setCostumeAccess({user:owner.slice(0,8),costume,enabled:true}), /BAD_ACCOUNT/);
+    assert.deepEqual(f.invoke(rival, 'costume_access').costumes, []);
+    assert.deepEqual(f.c.setCostumeAccess({user:owner,costume,enabled:true}), {costume, enabled:true});
+    f.c.setCostumeAccess({user:rival,costume:rivalCostume,enabled:true});
+    assert.deepEqual(f.invoke(owner, 'costume_access').costumes, [costume]);
+    assert.deepEqual(f.invoke(rival, 'costume_access').costumes, [rivalCostume]);
+    assert.deepEqual(f.invoke(viewer, 'costume_access').costumes, []);
+    const room = f.invoke(owner, 'create', {...profile, capacity:4, public:true});
+    f.invoke(rival, 'join', {...profile, code:room.code});
+    f.invoke(viewer, 'join', {...profile, code:room.code, role:'spectator'});
+    const members = f.invoke(viewer, 'get').members;
+    assert.deepEqual(members.find(row => row.name === 'CostumeOwner').costumes, [costume]);
+    assert.deepEqual(members.find(row => row.name === 'CostumeRival').costumes, [rivalCostume]);
+    assert.equal(members.find(row => row.name === 'CostumeViewer').costumes, undefined);
+    assert.ok(members.every(row => row.user_id === undefined));
+    f.c.setCostumeAccess({user:owner,costume,enabled:false});
+    assert.equal(f.invoke(rival, 'get').members.find(row => row.name === 'CostumeOwner').costumes, undefined);
+    assert.deepEqual(f.invoke(rival, 'costume_access').costumes, [rivalCostume]);
 });

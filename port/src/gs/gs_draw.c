@@ -488,7 +488,7 @@ static uint32_t clut_hash(uint32_t cbp, uint32_t cpsm, uint32_t count) {
    next to the program the first time and kept, at the PNG's own size, so it is drawn at full resolution and in the
    game's own order. */
 #include "../../../include/menu/tbo_art.h"
-#define TBO_NAME(id, name) name,
+#define TBO_NAME(id, name) [id] = name,
 static const char *const kTboNames[TBO_ART_COUNT] = {TBO_ART_LIST(TBO_NAME)};
 #undef TBO_NAME
 static GsTex sTboTex[TBO_ART_COUNT];
@@ -841,7 +841,7 @@ static GsTex tbo_texture(uint32_t id) {
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);
     }
-    if (id >= TBO_ART_COUNT && !languageArt && !tagEmblem) {
+    if (!languageArt && !tagEmblem && (id >= TBO_ART_COUNT || kTboNames[id] == NULL)) {
         return gsWhite;
     }
     cached = tagEmblem ? &sMainTagEmblem : languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];
@@ -2256,6 +2256,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
     }
     int battleText = !d.tex_is_target && sLast != NULL && sLast->tex == d.tex && sLast->battleText;
     int tbo = (prim >> 4) & 1 && ((t0 >> 20) & 0x3F) == TBO_PSM; /* a Tenkaichi Budokai Online picture */
+    const int nativeXboxGlyph = tbo && (t0 & 2u);
     if (type == 6 || fst) {
         d.sampler &= 7; /* 2D art: never the smaller copies of a replacement */
     }
@@ -2264,6 +2265,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
         if((gGs.tex1[ctx]&1)&&((t0>>37)&0x3FFF)<TBO_TEXT_BASE)d.sampler&=~8;
         if (((t0 >> 37) & 0x3FFF) >= TBO_TEXT_BASE && getenv("BT4_TEXT_MIPS") != NULL && atoi(getenv("BT4_TEXT_MIPS"))==0) d.sampler &= ~8;
     }
+    if (nativeXboxGlyph) d.sampler |= 2 | 4;
     if ((type == 6 || fst) && !d.tex_is_target && !tbo) {
         /* 2D art: sprites, and triangles with whole-texel coordinates (the logo, HUD pieces drawn as quads):
            texture coordinates per GS pixel (gs.frag). Not for a texture pack's replacement: that has several
@@ -2494,7 +2496,8 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
     int hudPanel = presentation_hud() && gsAnchor >= 1 && gsAnchor <= 6;
     if (gsAnchor != 20 && Port_IsWide() && (!gPortMenuMode || ((gsAnchor == 9 || (gsAnchor >= 11 && gsAnchor <= 19) || gsAnchor == 23) && Port_MenusWide()) || (gsAnchor == 7 && Port_PageAspectMilli() > 1340) ||
                           (battleText && Port_PageAspectMilli() > 1340)) &&
-        !sWholeFrame && (!d.tex_is_target || hudPanel) && !tbo && (hudPanel || type == 6 || fst || battleText || gsAnchor == 8 || (gPortMenuMode && gsAnchor >= 9)) &&
+        !sWholeFrame && (!d.tex_is_target || hudPanel) && (!tbo || nativeXboxGlyph) &&
+        (hudPanel || type == 6 || fst || battleText || gsAnchor == 8 || (gPortMenuMode && gsAnchor >= 9)) &&
         gsTargets[d.target].fbp == (uint32_t)gGsMainFbp) {
         /* HUD quads keep their layout even when their sheet comes from a render target
            or an animated mask spans most of the page. World effects keep their own rules. */
@@ -3162,6 +3165,41 @@ static void menu_labels_apply(void) {
 /* Created (with SDL's video subsystem) before the device / the GL context: everything the user can choose
    about it (BT3_WINDOW, BT3_DISPLAY, BT3_FULLSCREEN, the saved settings, the aspect ratio) is decided here,
    so both back ends show the same window. `opengl` requests a window a GL context can be made current on. */
+#ifdef _WIN32
+/* The Windows caption normally enters a modal sizing loop inside the SDL event
+ * pump. A captured caption drag keeps processing the normal game loop. */
+static WNDPROC sGameWindowProc;
+static POINT sGameDragStart;
+static RECT sGameDragRect;
+static int sGameDragging;
+
+static LRESULT CALLBACK game_window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam){
+    extern int Port_NetSession(void),Port_TagBattleRenderActive(void);
+    const int online=Port_NetSession()||Port_TagBattleRenderActive();
+    if(message==WM_NCLBUTTONDOWN&&wparam==HTCAPTION&&online&&!IsZoomed(hwnd)){
+        if(GetCursorPos(&sGameDragStart)&&GetWindowRect(hwnd,&sGameDragRect)){
+            sGameDragging=1;
+            SetCapture(hwnd);
+            return 0;
+        }
+    }
+    if(message==WM_SYSCOMMAND&&online&&((wparam&0xfff0)==SC_MOVE||(wparam&0xfff0)==SC_SIZE))return 0;
+    if(sGameDragging&&message==WM_MOUSEMOVE){
+        POINT cursor;
+        if(GetCursorPos(&cursor))SetWindowPos(hwnd,NULL,
+            sGameDragRect.left+cursor.x-sGameDragStart.x,sGameDragRect.top+cursor.y-sGameDragStart.y,
+            0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        return 0;
+    }
+    if(sGameDragging&&(message==WM_LBUTTONUP||message==WM_CANCELMODE||message==WM_CAPTURECHANGED)){
+        sGameDragging=0;
+        if(GetCapture()==hwnd)ReleaseCapture();
+        if(message==WM_LBUTTONUP)return 0;
+    }
+    return CallWindowProcW(sGameWindowProc,hwnd,message,wparam,lparam);
+}
+#endif
+
 SDL_Window *GsDraw_WindowCreate(int opengl) {
     extern int Port_AspectMilli(void);
     float want = (float)Port_AspectMilli() / 1000.0f;
@@ -3227,6 +3265,11 @@ SDL_Window *GsDraw_WindowCreate(int opengl) {
         HINSTANCE module=GetModuleHandleW(NULL);
         HICON large=(HICON)LoadImageW(module,MAKEINTRESOURCEW(1),IMAGE_ICON,GetSystemMetrics(SM_CXICON),GetSystemMetrics(SM_CYICON),LR_SHARED);
         HICON small=(HICON)LoadImageW(module,MAKEINTRESOURCEW(1),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);
+        if(hwnd){
+            sGameDragging=0;
+            sGameWindowProc=(WNDPROC)GetWindowLongPtrW(hwnd,GWLP_WNDPROC);
+            if(sGameWindowProc)SetWindowLongPtrW(hwnd,GWLP_WNDPROC,(LONG_PTR)game_window_proc);
+        }
         if(hwnd&&large)SendMessageW(hwnd,WM_SETICON,ICON_BIG,(LPARAM)large);
         if(hwnd&&small)SendMessageW(hwnd,WM_SETICON,ICON_SMALL,(LPARAM)small);
         if(getenv("BT4_RENDER_TEST"))fprintf(stderr,"bt4 game icon: resource=1 large=%d small=%d window=%d\n",large!=NULL,small!=NULL,hwnd!=NULL);
